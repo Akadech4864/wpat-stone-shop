@@ -486,7 +486,10 @@ var APP = {
   SESSION_DAYS_MEMBER: 30,         // อายุ Session ลูกค้าสมาชิก
   MAX_UPLOAD_BYTES: 8 * 1024 * 1024,
   LOGIN_MAX_FAILS: 5,              // ล็อกชั่วคราวเมื่อใส่รหัสผิดเกินกำหนด
-  LOGIN_LOCK_SECONDS: 900
+  LOGIN_LOCK_SECONDS: 900,
+  DEVICE_HISTORY_MAX: 30,          // จำนวนออเดอร์สูงสุดในประวัติตามเครื่อง / การดึงข้อมูลเดิมด้วยเบอร์โทร
+  DEVICE_HISTORY_MISS_LIMIT: 60,   // รหัสออเดอร์ที่ไม่มีจริงรวมทั้งระบบใน 10 นาที ก่อนพักบริการประวัติตามเครื่อง
+  RECALL_GLOBAL_FAIL_LIMIT: 40     // ยืนยันตัวตนผิดรวมทั้งระบบใน 10 นาที ก่อนพักบริการดึงข้อมูลเดิม
 };
 
 var SHEET = {
@@ -1548,6 +1551,8 @@ function buildRoutes_() {
     'public.submitOrder': r(PUB, function (p, s) { return OrderSvc.create(p, s); }),
     'public.trackOrder': r(PUB, function (p) { return OrderSvc.viewCustomer(OrderSvc.findByCode(p.code)); }),
     'public.uploadSlip': r(PUB, apiUploadSlip_),
+    'public.deviceOrders': r(PUB, function (p) { return { orders: OrderSvc.listForCodes(p.codes) }; }),
+    'public.recallCustomer': r(PUB, apiRecallCustomer_),
     'public.linkLine': r(PUB, apiLinkLine_),
     'public.quoteDelivery': r(PUB, apiQuoteDelivery_),
     // ---- คนขับรถฝั่งลูกค้า (code + pass_key) ----
@@ -1645,7 +1650,7 @@ function apiBootstrap_(p, session) {
       phone: Settings.get('COMPANY_PHONE', ''), address: Settings.get('COMPANY_ADDRESS', ''),
       line_oa_id: Settings.get('LINE_OA_ID', '')
     },
-    flags: { store_delivery: delivery, loyalty_points: Settings.flag('ENABLE_LOYALTY_POINTS') },
+    flags: { store_delivery: delivery, loyalty_points: Settings.flag('ENABLE_LOYALTY_POINTS'), guest_recall: guestRecallEnabled_() },
     vat: { mode: Settings.get('VAT_MODE', 'EXCLUSIVE').toUpperCase(), rate: Settings.num('VAT_RATE', 7) },
     products: products,
     quarries: Db.where(SHEET.QUARRIES, function (q) { return isTrue_(q.is_active); }).map(function (q) { return OrderSvc.quarryPublic(q); }),
@@ -2142,6 +2147,90 @@ function apiAdminSaveSetting_(p, s) {
   withLock_(function () { Settings.set(key, value); });
   if (key === 'BASE_URL') Docs.clearTemplateCache();
   return apiAdminSettings_(p, s);
+}
+
+/* ---------------- ลูกค้าเดิมที่ไม่ได้เป็นสมาชิก: ดึงข้อมูลและประวัติเดิมด้วยเบอร์โทร ---------------- */
+function guestRecallEnabled_() {
+  return isTrue_(Settings.get('ENABLE_GUEST_RECALL', 'TRUE'));   // ไม่มีแถวตั้งค่า = เปิด
+}
+
+/**
+ * ลูกค้าพิมพ์ "เบอร์โทร + หลักฐานจากออเดอร์เดิม" (ทะเบียนรถที่เคยใช้ หรือรหัสออเดอร์เดิม) → คืนข้อมูลสำหรับกรอกฟอร์มและประวัติสั่งซื้อ
+ *  - ไม่คืนอะไรเลยถ้ามีแค่เบอร์โทรหรือชื่อ: เบอร์โทรและชื่อเป็นข้อมูลที่คนอื่นรู้ได้ จะกลายเป็นช่องให้เปิดดูข้อมูลลูกค้าคนอื่น
+ *  - ข้อความผิดพลาดเหมือนกันทุกกรณี (ไม่บอกว่าเบอร์นี้เคยสั่งหรือไม่) และล็อกชั่วคราวเมื่อผิดซ้ำ
+ *  - เบอร์ที่สมัครสมาชิกแล้วต้องเข้าสู่ระบบด้วยรหัสผ่าน (ไม่ให้ใช้ทางนี้ข้ามรหัสผ่าน)
+ */
+function apiRecallCustomer_(p) {
+  if (!guestRecallEnabled_()) fail_('FEATURE_DISABLED', 'ร้านยังไม่เปิดให้ดึงข้อมูลเดิมด้วยเบอร์โทร กรุณาสมัครสมาชิกหรือติดต่อแอดมิน');
+  var phone = normalizePhone_(p.phone);
+  if (!isValidPhone_(phone)) fail_('BAD_INPUT', 'กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง');
+  var proof = str_(p.proof, 40);
+  if (proof.length < 4) fail_('BAD_INPUT', 'กรุณากรอกทะเบียนรถที่เคยใช้สั่งซื้อ หรือรหัสออเดอร์เดิม (WP-...)');
+
+  var cache = CacheService.getScriptCache();
+  var failKey = 'recallfail:' + phone;
+  if (Number(cache.get(failKey) || 0) >= APP.LOGIN_MAX_FAILS || Number(cache.get('recallfail:*') || 0) >= APP.RECALL_GLOBAL_FAIL_LIMIT) {
+    fail_('RATE_LIMITED', 'ลองผิดหลายครั้ง ระบบพักการดึงข้อมูลไว้ชั่วคราว กรุณาลองใหม่ในอีก 15 นาที หรือติดต่อแอดมิน');
+  }
+
+  var orders = Db.where(SHEET.ORDERS, function (o) {
+    return normalizePhone_(o.phone) === phone && !isTrue_(o.is_deleted) && o.order_status !== STATUS.DRAFT;
+  });
+  var code = proof.toUpperCase().replace(/\s/g, '');
+  var plate = normalizePlate_(proof);
+  var matched = orders.some(function (o) {
+    if (String(o.tracking_code).toUpperCase() === code) return true;
+    var stored = normalizePlate_(o.truck_plate);
+    if (!stored) return false;
+    // ตรงทั้งทะเบียน หรือพิมพ์เฉพาะส่วนหน้าโดยไม่ใส่จังหวัด (เช่น 70-1234) ซึ่งต้องยาวอย่างน้อย 6 ตัวอักษร
+    return stored === plate || (plate.length >= 6 && stored.indexOf(plate) === 0);
+  });
+  if (!matched) {
+    cache.put(failKey, String(Number(cache.get(failKey) || 0) + 1), APP.LOGIN_LOCK_SECONDS);
+    cache.put('recallfail:*', String(Number(cache.get('recallfail:*') || 0) + 1), 600);
+    fail_('NOT_FOUND', 'ไม่พบข้อมูลที่ตรงกัน กรุณาตรวจเบอร์โทร และทะเบียนรถหรือรหัสออเดอร์ที่เคยใช้อีกครั้ง');
+  }
+  cache.remove(failKey);
+
+  var member = Db.findOne(SHEET.MEMBERS, 'customer_key', phone);
+  if (member && isTrue_(member.is_registered_member)) {
+    fail_('MEMBER_LOGIN_REQUIRED', 'เบอร์นี้สมัครสมาชิกไว้แล้ว กรุณาเข้าสู่ระบบเพื่อดูข้อมูลและประวัติของคุณ');
+  }
+
+  orders.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+  var latest = orders[0];
+  var withTax = orders.filter(function (o) { return o.tax_id; })[0] || {};
+  var withCompany = orders.filter(function (o) { return o.company_name; })[0] || {};
+  // ลูกค้าหนึ่งรายอาจใช้รถหลายคัน และออกใบกำกับภาษีหลายบริษัท → คืนทุกรายการที่เคยใช้ (ใหม่สุดก่อน) ให้หน้าเว็บนำไปให้เลือก
+  var trucks = [], seen = {};
+  orders.forEach(function (o) {
+    var k = normalizePlate_(o.truck_plate);
+    if (!k || seen[k] || trucks.length >= 10) return;
+    seen[k] = 1;
+    trucks.push({ plate: o.truck_plate, driver_name: o.driver_name || '', driver_phone: o.driver_phone || '' });
+  });
+  var companies = [], seenCo = {};
+  orders.forEach(function (o) {
+    var tax = String(o.tax_id || '').replace(/\D/g, '');
+    var k = tax || String(o.company_name || '').replace(/\s/g, '').toLowerCase();
+    if (!k || seenCo[k] || companies.length >= 5) return;
+    seenCo[k] = 1;
+    companies.push({ company_name: o.company_name || '', tax_id: tax, tax_branch: o.tax_branch || '', billing_address: o.billing_address || '' });
+  });
+  return {
+    profile: {
+      customer_name: latest.customer_name, phone: phone, company_name: latest.company_name || withTax.company_name || withCompany.company_name || '',
+      tax_id: withTax.tax_id || '', tax_branch: withTax.tax_branch || '', billing_address: withTax.billing_address || '',
+      trucks: trucks.slice(0, 5)
+    },
+    // บริษัท/รถที่ใช้กับออเดอร์ล่าสุด — หน้าเว็บใช้เป็นค่าที่เดาให้ก่อน
+    latest: {
+      company_tax_id: String(latest.tax_id || '').replace(/\D/g, ''), company_name: latest.company_name || '', truck_plate: latest.truck_plate || ''
+    },
+    companies: companies,
+    trucks: trucks,
+    orders: OrderSvc.historyCards(orders, APP.DEVICE_HISTORY_MAX)
+  };
 }
 
 /* ---------------- การแจ้งเตือน LINE: กลุ่มแอดมิน / กลุ่มโรงโม่ ---------------- */
@@ -4743,6 +4832,37 @@ var OrderSvc = {
 
   /** รายการออเดอร์ของสมาชิก (ประวัติ + คลังเอกสาร) */
   listForMember: function (memberId) {
+    return this.historyCards(Db.where(SHEET.ORDERS, function (o) {
+      return String(o.member_id) === String(memberId) && !isTrue_(o.is_deleted) && o.order_status !== STATUS.DRAFT;
+    }), 200);
+  },
+
+  /**
+   * ประวัติตามเครื่อง (ลูกค้าที่ไม่ได้เป็นสมาชิก): หน้าเว็บส่งรหัสออเดอร์ที่จำไว้ในเครื่องมา → คืนการ์ดประวัติของรหัสที่มีจริง
+   * รหัสออเดอร์คือกุญแจของแต่ละออเดอร์อยู่แล้ว (เหมือนหน้า Tracking) จึงไม่เปิดเผยข้อมูลเกินกว่าที่ผู้ถือรหัสดูได้เอง
+   * กันการไล่เดารหัสเป็นชุด: นับรหัสที่ไม่มีจริงรวมทั้งระบบ ถ้าเกินเกณฑ์ใน 10 นาทีจะพักบริการนี้ชั่วคราว
+   */
+  listForCodes: function (codes) {
+    var cache = CacheService.getScriptCache();
+    if (Number(cache.get('devhist-miss') || 0) >= APP.DEVICE_HISTORY_MISS_LIMIT) {
+      fail_('RATE_LIMITED', 'มีการเรียกดูประวัติผิดปกติ กรุณาลองใหม่ในอีก 10 นาที');
+    }
+    var want = {}, n = 0;
+    (Object.prototype.toString.call(codes) === '[object Array]' ? codes : []).slice(0, APP.DEVICE_HISTORY_MAX).forEach(function (c) {
+      c = str_(c, 30).toUpperCase();
+      if (/^WP-\d{6}-[A-Z0-9]{4,8}$/.test(c) && !want[c]) { want[c] = 1; n++; }
+    });
+    if (!n) return [];
+    var rows = this.historyCards(Db.where(SHEET.ORDERS, function (o) {
+      return want[String(o.tracking_code).toUpperCase()] === 1 && !isTrue_(o.is_deleted) && o.order_status !== STATUS.DRAFT;
+    }), APP.DEVICE_HISTORY_MAX);
+    var miss = n - rows.length;
+    if (miss > 0) cache.put('devhist-miss', String(Number(cache.get('devhist-miss') || 0) + miss), 600);
+    return rows;
+  },
+
+  /** แปลงออเดอร์ชุดหนึ่งเป็นการ์ดประวัติ (มุมมองลูกค้า) เรียงใหม่สุดก่อน — ใช้กับสมาชิก, ประวัติตามเครื่อง และการดึงข้อมูลเดิมด้วยเบอร์โทร */
+  historyCards: function (orders, limit) {
     var self = this;
     var itemsBy = Db.groupBy(SHEET.ITEMS, 'order_id');
     var docsBy = {};
@@ -4750,10 +4870,8 @@ var OrderSvc = {
       if (isTrue_(d.is_void)) return;
       (docsBy[d.order_id] = docsBy[d.order_id] || {})[d.doc_type] = d;
     });
-    return Db.where(SHEET.ORDERS, function (o) {
-      return String(o.member_id) === String(memberId) && !isTrue_(o.is_deleted) && o.order_status !== STATUS.DRAFT;
-    }).sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); })
-      .slice(0, 200).map(function (o) {
+    return orders.slice().sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); })
+      .slice(0, limit || 200).map(function (o) {
         var driverReady = !!o.driver_pass_key && o.delivery_type === DELIVERY.SELF_PICKUP &&
           [STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING].indexOf(o.order_status) >= 0;
         return {
@@ -5204,6 +5322,7 @@ function seedSettings_() {
     ['TIME_SLOTS', '07:00-09:00,09:00-11:00,11:00-13:00,13:00-15:00,15:00-17:00', 'ORDER', 'ช่วงเวลานัดรับหิน (คั่นด้วย ,)'],
     ['ORDER_ADVANCE_DAYS_MAX', '14', 'ORDER', 'สั่งล่วงหน้าได้สูงสุดกี่วัน'],
     ['ISSUE_INVOICE_ON_CONFIRM', 'TRUE', 'ORDER', 'TRUE = ออก PDF ใบแจ้งหนี้/วางบิล เมื่อแอดมินยืนยันออเดอร์'],
+    ['ENABLE_GUEST_RECALL', 'TRUE', 'ORDER', 'TRUE = ลูกค้าที่ไม่ได้เป็นสมาชิกดึงข้อมูลและประวัติเดิมได้ด้วย เบอร์โทร + ทะเบียนรถที่เคยใช้ (หรือรหัสออเดอร์เดิม) | FALSE = ต้องสมัครสมาชิกเท่านั้น'],
     ['WEIGHT_VARIANCE_ALERT_PCT', '3', 'ORDER', 'แจ้งเตือนแอดมินเมื่อน้ำหนักสุทธิจริงต่างจากปริมาณที่สั่งเกินกี่ %'],
     // ---- CRM ----
     ['VIP_MIN_ORDERS', '10', 'CRM', 'จำนวนออเดอร์สะสมขั้นต่ำที่นับเป็น VIP'],

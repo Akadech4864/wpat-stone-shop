@@ -45,7 +45,9 @@
     draft: {},        // จำนวนที่พิมพ์ค้างไว้บนการ์ดหน้าแรก (ยังไม่ได้ใส่ตะกร้า) { product_id: 'ค่าที่พิมพ์' }
     pick: {},         // หินที่แตะเลือกไว้ในแคตตาล็อกย่อหน้าสั่งซื้อ (ยังไม่ได้กดเพิ่ม)
     pickOpen: null,   // null = เปิดเองเมื่อตะกร้าว่าง, true/false = ตามที่ผู้ใช้กดขยาย/หุบ
-    flash: {}         // รายการที่เพิ่งเพิ่ม (ไฮไลต์แถวครั้งเดียว)
+    flash: {},        // รายการที่เพิ่งเพิ่ม (ไฮไลต์แถวครั้งเดียว)
+    histOwner: '',    // st.history เป็นของใคร: 'member' | 'guest' (ประวัติตามเครื่อง)
+    fromBook: false   // ฟอร์มถูกกรอกให้จากข้อมูลที่จำไว้ในเครื่องนี้
   };
 
   /* ------------------------------------------------------------------ CSS เฉพาะหน้า */
@@ -95,6 +97,9 @@
       '.ix-chip{display:inline-flex;align-items:center;gap:.35rem;border:1px solid #CBD5E1;background:#fff;border-radius:999px;padding:.35rem .8rem;font-size:.88rem;cursor:pointer;font-family:inherit;color:#0B234A;min-height:38px}' +
       'button.ix-chip{background:#fff}button.ix-chip.on{background:#EEF3FA}' +
       '.ix-chip.on{border-color:#0B234A;font-weight:600}' +
+      '.ix-chip{max-width:100%}.ix-chip-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+      '.ix-chip-s{flex:none;color:#64748B;font-weight:400;font-size:.82rem}' +
+      '.ix-chip.hit{border-color:#EAB338;box-shadow:0 0 0 2px rgba(234,179,56,.5)}button.ix-chip.hit{background:#FFFBEB}' +
       '.ix-radio{display:flex;gap:.7rem;align-items:flex-start;border:1px solid #CBD5E1;border-radius:.9rem;padding:.75rem .9rem;cursor:pointer;background:#fff}' +
       '.ix-radio.on{border-color:#0B234A;background:#EEF3FA;box-shadow:0 0 0 3px rgba(11,35,74,.08)}' +
       '.ix-radio input{margin-top:.3rem;accent-color:#0B234A;width:18px;height:18px;flex:none}' +
@@ -203,17 +208,198 @@
     return '';
   }
 
+  /* ---- ความจำในเครื่องนี้ (localStorage) สำหรับลูกค้าที่ไม่ได้เข้าสู่ระบบ ----
+     wpat_recent_codes   : รหัสออเดอร์ที่สั่ง/เปิดดูจากเครื่องนี้ → หน้าประวัติตามเครื่อง
+     wpat_guest_book     : ผู้สั่งซื้อ / บริษัท / รถ ที่เคยใช้ในเครื่องนี้ → กรอกฟอร์มให้และให้เลือกได้หลายรายการ
+     ข้อมูลอยู่ในเครื่องผู้ใช้เท่านั้น ลบได้จากหน้าประวัติ (เหมาะกับเครื่องที่ใช้ร่วมกัน) */
+  var DEVICE_CODES_MAX = 30;
+  function isArr(a) { return Object.prototype.toString.call(a) === '[object Array]'; }
   function recentCodes() {
     try {
       var a = JSON.parse(localStorage.getItem('wpat_recent_codes') || '[]');
-      return Object.prototype.toString.call(a) === '[object Array]' ? a.filter(function (c) { return CODE_RE.test(String(c)); }).slice(0, 10) : [];
+      return isArr(a) ? a.filter(function (c) { return CODE_RE.test(String(c)); }).slice(0, DEVICE_CODES_MAX) : [];
     } catch (e) { return []; }
+  }
+  function setRecent(list) {
+    try { localStorage.setItem('wpat_recent_codes', JSON.stringify(list.slice(0, DEVICE_CODES_MAX))); } catch (e) { /* โหมดส่วนตัว */ }
   }
   function saveRecent(code) {
     var a = recentCodes().filter(function (c) { return c !== code; });
     a.unshift(code);
-    try { localStorage.setItem('wpat_recent_codes', JSON.stringify(a.slice(0, 10))); } catch (e) { /* โหมดส่วนตัว */ }
+    setRecent(a);
   }
+  /** รวมรหัสชุดใหม่เข้ากับของเดิมในเครื่อง เรียงออเดอร์ใหม่สุดก่อน (ส่วนวันที่อยู่ในรหัส WP-ปปดดวว-...) */
+  function mergeRecent(codes) {
+    var seen = {}, out = [];
+    (codes || []).concat(recentCodes()).forEach(function (c) {
+      c = String(c).toUpperCase();
+      if (CODE_RE.test(c) && !seen[c]) { seen[c] = 1; out.push(c); }
+    });
+    out.sort(function (a, b) { return b.substring(3, 9).localeCompare(a.substring(3, 9)); });
+    setRecent(out);
+  }
+  function plateKey(s) { return String(s === null || s === undefined ? '' : s).replace(/[\s\-.]/g, '').toUpperCase(); }
+  function phoneKey(s) {
+    var d = digits(s);
+    if (d.indexOf('66') === 0 && d.length >= 11) d = '0' + d.substring(2);
+    return d;
+  }
+  /* ---- การเทียบข้อมูลที่พิมพ์ไม่เหมือนเดิม ----
+     ปรับรูปก่อนเทียบ: ไม่สนคำนำหน้าชื่อ เว้นวรรค ขีด จุด และคำบอกประเภทนิติบุคคล
+     แล้วให้คะแนน 3 = ตรงกัน, 2 = เป็นส่วนหนึ่งของกัน (พิมพ์ไม่ครบ/ไม่ใส่จังหวัด), 1 = ต่างกันเล็กน้อย (พิมพ์ผิด), 0 = ไม่เกี่ยว */
+  function normName(s) {
+    return String(s === null || s === undefined ? '' : s).toLowerCase()
+      .replace(/^\s*(คุณ|นาย|นางสาว|นาง|น\.ส\.|ดร\.|mr\.?|mrs\.?|ms\.?|miss)\s*/, '')
+      .replace(/[\s.\-_,()]/g, '');
+  }
+  function normCompany(s) {
+    return String(s === null || s === undefined ? '' : s).toLowerCase()
+      .replace(/ห้างหุ้นส่วนจำกัด|ห้างหุ้นส่วน|บริษัท|บจก\.?|บมจ\.?|หจก\.?|\(มหาชน\)|มหาชน|จำกัด|co\.?\s*,?\s*ltd\.?|company|limited|ltd\.?/g, '')
+      .replace(/[\s.\-_,()]/g, '');
+  }
+  /** ระยะแก้ไข (Levenshtein) แบบมีเพดาน — ใช้จับการพิมพ์ผิดหรือตกหล่น 1–2 ตัว */
+  function editDistance(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    var prev = [], cur, i, j, rowMin;
+    for (j = 0; j <= b.length; j++) prev[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      cur = [i];
+      rowMin = i;
+      for (j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1));
+        if (cur[j] < rowMin) rowMin = cur[j];
+      }
+      if (rowMin > max) return max + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  function textScore(a, b) {
+    if (!a || !b) return 0;
+    if (a === b) return 3;
+    var shorter = a.length <= b.length ? a : b, longer = a.length <= b.length ? b : a;
+    if (shorter.length >= 3 && longer.indexOf(shorter) >= 0) return 2;
+    var tol = shorter.length >= 9 ? 2 : 1;
+    return shorter.length >= 5 && editDistance(a, b, tol) <= tol ? 1 : 0;
+  }
+  function phoneScore(typed, saved) {
+    var a = phoneKey(typed), b = phoneKey(saved);
+    if (!a || !b) return 0;
+    if (a === b) return 3;
+    if (a.length >= 6 && (b.indexOf(a) === 0 || b.slice(-a.length) === a)) return 2;   // ยังพิมพ์ไม่ครบ หรือพิมพ์เฉพาะเลขท้าย
+    return a.length >= 9 && editDistance(a, b, 1) <= 1 ? 1 : 0;                         // ผิด/ตก 1 หลัก
+  }
+  function plateScore(typed, saved) {
+    var a = plateKey(typed), b = plateKey(saved);
+    if (!a || !b) return 0;
+    if (a === b) return 3;
+    if (a.length >= 4 && (b.indexOf(a) === 0 || a.indexOf(b) === 0)) return 2;          // ไม่ใส่จังหวัด
+    var da = digits(a);
+    if (da.length >= 4 && da === digits(b)) return 2;                                   // ตัวเลขตรงกัน ตัวอักษร/จังหวัดพิมพ์ต่าง
+    return a.length >= 5 && editDistance(a, b, 1) <= 1 ? 1 : 0;
+  }
+  function taxScore(typed, saved) {
+    var a = digits(typed), b = digits(saved);
+    if (!a || !b) return 0;
+    if (a === b) return 3;
+    if (a.length >= 6 && b.indexOf(a) === 0) return 2;
+    return a.length >= 12 && editDistance(a, b, 1) <= 1 ? 1 : 0;
+  }
+
+  /* ---- สมุดข้อมูลในเครื่องนี้ (localStorage: wpat_guest_book) ----
+     จำได้หลายรายการต่อประเภท เพราะลูกค้าหนึ่งรายอาจมีหลายเบอร์ ออกใบกำกับภาษีหลายบริษัท และใช้รถหลายคัน
+       people    : ผู้สั่งซื้อ { name, phone, company, truck }   company/truck = รายการที่ใช้คู่กันครั้งล่าสุด (ไว้เดาให้ตอนเลือก)
+       companies : บริษัท/ใบกำกับภาษี { company_name, tax_id, tax_branch, billing_address }
+       trucks    : รถ { plate, driver_name, driver_phone }
+       hidden    : รายการที่ผู้ใช้ลบ — ไม่ถูกเติมกลับตอนดึงข้อมูลเดิมจากระบบ จนกว่าจะพิมพ์ใช้เองอีกครั้ง
+     รายการใหม่สุดอยู่บนสุด ข้อมูลอยู่ในเครื่องผู้ใช้เท่านั้น และลบได้ทีละรายการ */
+  var BOOK_KEY = 'wpat_guest_book';
+  var BOOK_KINDS = ['people', 'companies', 'trucks'];
+  var BOOK_MAX = { people: 8, companies: 8, trucks: 12 };
+  function bookKeyOf(kind, e) {
+    if (!e) return '';
+    if (kind === 'people') return phoneKey(e.phone);
+    if (kind === 'trucks') return plateKey(e.plate);
+    return digits(e.tax_id) || normCompany(e.company_name);
+  }
+  function loadBook() {
+    var b = null;
+    try { b = JSON.parse(localStorage.getItem(BOOK_KEY) || 'null'); } catch (e) { b = null; }
+    if (!b || typeof b !== 'object' || isArr(b)) b = {};
+    if (!b.hidden || typeof b.hidden !== 'object') b.hidden = {};
+    BOOK_KINDS.forEach(function (k) {
+      b[k] = isArr(b[k]) ? b[k].filter(function (e) { return e && typeof e === 'object' && bookKeyOf(k, e); }) : [];
+      if (!isArr(b.hidden[k])) b.hidden[k] = [];
+    });
+    return b;
+  }
+  function saveBook(b) {
+    try { localStorage.setItem(BOOK_KEY, JSON.stringify(b)); } catch (e) { /* โหมดส่วนตัว */ }
+  }
+  /**
+   * เพิ่มหรืออัปเดตรายการแล้วย้ายขึ้นบนสุด — คืน key ของรายการ ('' = ไม่ได้เพิ่ม)
+   * respectHidden = ข้อมูลมาจากการดึงข้อมูลเดิมของระบบ: ถ้าผู้ใช้เคยลบรายการนี้จากเครื่อง จะไม่เติมกลับ
+   * ช่องที่ครั้งนี้เว้นว่างจะคงค่าเดิมไว้ (เช่น ชื่อคนขับ ที่อยู่ออกใบกำกับ)
+   */
+  function bookPut(b, kind, entry, respectHidden) {
+    var key = bookKeyOf(kind, entry);
+    if (!key) return '';
+    var at = b.hidden[kind].indexOf(key);
+    if (at >= 0) {
+      if (respectHidden) return '';
+      b.hidden[kind].splice(at, 1);
+    }
+    var old = null;
+    b[kind] = b[kind].filter(function (e) { if (bookKeyOf(kind, e) === key) { old = e; return false; } return true; });
+    var rec = {};
+    Object.keys(entry).forEach(function (f) { rec[f] = String(entry[f] === null || entry[f] === undefined ? '' : entry[f]).trim(); });
+    if (old) Object.keys(old).forEach(function (f) { if (!rec[f]) rec[f] = old[f]; });
+    b[kind].unshift(rec);
+    b[kind] = b[kind].slice(0, BOOK_MAX[kind]);
+    return key;
+  }
+  /** ลบรายการออกจากเครื่องนี้ และจำไว้ว่าผู้ใช้ไม่ต้องการให้แสดงอีก */
+  function bookRemove(kind, key) {
+    var b = loadBook();
+    b[kind] = b[kind].filter(function (e) { return bookKeyOf(kind, e) !== key; });
+    if (b.hidden[kind].indexOf(key) < 0) b.hidden[kind].push(key);
+    b.hidden[kind] = b.hidden[kind].slice(-40);
+    saveBook(b);
+  }
+  function bookFind(kind, key) {
+    if (!key) return null;
+    var list = loadBook()[kind];
+    for (var i = 0; i < list.length; i++) if (bookKeyOf(kind, list[i]) === key) return list[i];
+    return null;
+  }
+  function bookHasData() {
+    var b = loadBook();
+    return !!(b.people.length || b.companies.length || b.trucks.length);
+  }
+  function clearDeviceData() {
+    try {
+      localStorage.removeItem('wpat_recent_codes');
+      localStorage.removeItem(BOOK_KEY);
+      localStorage.removeItem('wpat_guest_profiles');   // รูปแบบเก่า
+    } catch (e) { /* ignore */ }
+  }
+  /**
+   * รายการที่ให้เลือกในฟอร์มสั่งซื้อ
+   *   ไม่ได้เข้าสู่ระบบ : ทุกอย่างมาจากสมุดในเครื่องนี้
+   *   สมาชิก          : รถ = รถประจำในบัญชี, บริษัท = บริษัทในบัญชี + บริษัทอื่นที่เคยใช้ในเครื่องนี้ (บัญชีเก็บได้บริษัทเดียว)
+   */
+  function bookList(kind) {
+    if (kind === 'people') return member ? [] : loadBook().people;
+    if (kind === 'trucks') return member ? (member.saved_trucks || []).filter(function (t) { return t && plateKey(t.plate); }) : loadBook().trucks;
+    var list = loadBook().companies.slice();
+    if (member && (member.tax_id || member.company_name)) {
+      var own = { company_name: member.company_name || '', tax_id: digits(member.tax_id), tax_branch: member.tax_branch || '', billing_address: member.billing_address || '' };
+      var ownKey = bookKeyOf('companies', own);
+      if (ownKey && !list.some(function (e) { return bookKeyOf('companies', e) === ownKey; })) list.unshift(own);
+    }
+    return list;
+  }
+  function recallEnabled() { return !!(boot && boot.flags && boot.flags.guest_recall); }
 
   /* ------------------------------------------------------------------ ตะกร้า */
   function loadCart() {
@@ -326,6 +512,12 @@
       customer_note: '', delivery_type: 'SELF_PICKUP',
       delivery_address: m.default_delivery_address || '', delivery_lat_lng: ''
     };
+    st.fromBook = false;
+    if (!member) {
+      // ไม่ได้เข้าสู่ระบบ: เดาจากผู้สั่งซื้อล่าสุดที่เคยใช้ในเครื่องนี้ พร้อมบริษัทและรถที่ใช้คู่กันครั้งล่าสุด
+      var last = loadBook().people[0];
+      if (last) { applyPerson(last); st.fromBook = true; }
+    }
     st.fee = 0;
   }
 
@@ -807,18 +999,64 @@
       '<button class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block mt-4" data-submit' + (cart.length ? '' : ' disabled') + '>' + U.icon('check') + 'ยืนยันสั่งซื้อ</button>';
   }
 
-  function renderTruckChips() {
-    var box = byId('ix-truck-chips');
-    if (!box) return;
-    var trucks = (member && member.saved_trucks) || [];
-    if (!trucks.length) { box.innerHTML = ''; return; }
-    var cur = String(form.truck_plate || '').replace(/[\s\-.]/g, '').toUpperCase();
-    box.innerHTML = '<div class="wp-label">เลือกจากรถประจำของคุณ</div><div class="flex flex-wrap gap-2 mb-3">' + trucks.map(function (t, i) {
-      var on = cur && cur === String(t.plate).replace(/[\s\-.]/g, '').toUpperCase();
-      return '<button type="button" class="ix-chip' + (on ? ' on' : '') + '" data-act="truck-pick" data-i="' + i + '">' + U.icon('truck') +
-        esc(t.plate) + (t.driver_name ? ' <span class="wp-muted" style="font-weight:400">' + esc(t.driver_name) + '</span>' : '') + '</button>';
-    }).join('') + '</div>';
+  /* ---- ตัวเลือกจากข้อมูลที่จำไว้ (ผู้สั่งซื้อ / บริษัท / รถ) ----
+     แสดงทุกรายการให้แตะเลือก — ขณะพิมพ์ รายการที่ "ใกล้เคียงกับที่พิมพ์" จะเลื่อนขึ้นมาก่อนพร้อมกรอบสีทอง
+     (พิมพ์เบอร์ไม่ครบ ชื่อไม่มีคำนำหน้า ทะเบียนไม่ใส่จังหวัด หรือพิมพ์ผิด 1–2 ตัว ก็ยังหาเจอ) */
+  function bookScore(kind, e) {
+    if (kind === 'people') return Math.max(phoneScore(form.phone, e.phone), textScore(normName(form.customer_name), normName(e.name)));
+    if (kind === 'trucks') return plateScore(form.truck_plate, e.plate);
+    return Math.max(taxScore(form.tax_id, e.tax_id), textScore(normCompany(form.company_name), normCompany(e.company_name)));
   }
+  /** รายการนี้คือสิ่งที่อยู่ในฟอร์มอยู่แล้วหรือไม่ */
+  function bookApplied(kind, e) {
+    if (kind === 'people') return phoneKey(form.phone) === phoneKey(e.phone) && normName(form.customer_name) === normName(e.name);
+    if (kind === 'trucks') return !!plateKey(form.truck_plate) && plateKey(form.truck_plate) === plateKey(e.plate);
+    return !!form.want_tax && bookKeyOf('companies', { tax_id: form.tax_id, company_name: form.company_name }) === bookKeyOf('companies', e);
+  }
+  function fmtPhone(p) {
+    var d = phoneKey(p);
+    if (d.length === 10) return d.substring(0, 3) + '-' + d.substring(3, 6) + '-' + d.substring(6);
+    if (d.length === 9) return d.substring(0, 2) + '-' + d.substring(2, 5) + '-' + d.substring(5);
+    return d;
+  }
+  function chipText(kind, e) {
+    if (kind === 'people') return [e.name || 'ไม่ระบุชื่อ', fmtPhone(e.phone)];
+    if (kind === 'trucks') return [e.plate, e.driver_name || ''];
+    return [e.company_name || 'ไม่ระบุชื่อบริษัท', e.tax_id ? 'เลขภาษี ' + e.tax_id : ''];
+  }
+  var BOOK_UI = {
+    people: ['ix-people-chips', 'pick-person', 'user'],
+    companies: ['ix-company-chips', 'pick-company', 'doc'],
+    trucks: ['ix-truck-chips', 'truck-pick', 'truck']
+  };
+  function renderBookChips(kind) {
+    var ui = BOOK_UI[kind], box = byId(ui[0]);
+    if (!box) return;
+    var list = bookList(kind);
+    if (!list.length) { box.innerHTML = ''; return; }
+    var label = kind === 'people' ? 'ผู้สั่งซื้อที่เคยใช้ในเครื่องนี้' : kind === 'companies' ? 'บริษัทที่เคยออกใบกำกับภาษี'
+      : (member ? 'รถประจำของคุณ' : 'รถที่เคยใช้ในเครื่องนี้');
+    var rows = list.map(function (e, i) {
+      var on = bookApplied(kind, e);
+      return { e: e, i: i, on: on, score: on ? 0 : bookScore(kind, e) };
+    });
+    // เรียง: ที่ใช้อยู่ → ใกล้เคียงกับที่พิมพ์ → ที่เหลือตามลำดับล่าสุด
+    rows.sort(function (a, b) { return (b.on ? 1 : 0) - (a.on ? 1 : 0) || b.score - a.score || a.i - b.i; });
+    var hits = rows.filter(function (r) { return r.score > 0; }).length;
+    var manage = kind === 'trucks' && member ? '<a class="ix-link" href="#profile">แก้ไขรถประจำ</a>'
+      : '<button type="button" class="ix-link" data-act="book-manage">จัดการ / ลบ</button>';
+    box.innerHTML = '<div class="flex items-center justify-between gap-2"><div class="wp-label" style="margin:0">' + label + '</div>' + manage + '</div>' +
+      '<div class="flex flex-wrap gap-2 mt-1">' + rows.map(function (r) {
+        var tx = chipText(kind, r.e);
+        return '<button type="button" class="ix-chip' + (r.on ? ' on' : r.score ? ' hit' : '') + '" data-act="' + ui[1] + '" data-k="' + esc(bookKeyOf(kind, r.e)) + '"' +
+          ' aria-pressed="' + (r.on ? 'true' : 'false') + '">' + U.icon(ui[2]) + '<span class="ix-chip-t">' + esc(tx[0]) + '</span>' +
+          (tx[1] ? '<span class="ix-chip-s num">' + esc(tx[1]) + '</span>' : '') + '</button>';
+      }).join('') + '</div>' +
+      '<div class="wp-help" style="margin:.35rem 0 .75rem' + (hits ? ';color:#92600A;font-weight:600' : '') + '">' +
+      (hits ? 'กรอบสีทอง = ใกล้เคียงกับที่พิมพ์ แตะเพื่อใช้ข้อมูลเดิม' : 'แตะเพื่อกรอกให้ หรือพิมพ์ใหม่ในช่องด้านล่างได้เลย') + '</div>';
+  }
+  function renderAllBookChips() { BOOK_KINDS.forEach(renderBookChips); }
+  function renderTruckChips() { renderBookChips('trucks'); }
 
   function syncOrderSections() {
     var tax = byId('ix-tax'), dv = byId('ix-delivery-fields'), tr = byId('ix-truck');
@@ -839,6 +1077,237 @@
       st.fee = U.num(r && r.delivery_fee);
       renderSummary();
     }, function () { /* แสดงค่าขนส่งเดิมไว้ก่อน แอดมินจะยืนยันยอดจริง */ });
+  }
+
+  /** ข้อความใต้หัวข้อ "ข้อมูลผู้สั่งซื้อ" สำหรับลูกค้าที่ไม่ได้เข้าสู่ระบบ */
+  function guestFormNote() {
+    if (member) return '';
+    if (st.fromBook) {
+      return '<div class="wp-alert wp-alert-ok mt-3 text-sm flex flex-wrap items-center gap-x-3 gap-y-1"><span class="flex-1" style="min-width:200px">' +
+        'กรอกให้จากข้อมูลที่เคยใช้ในเครื่องนี้แล้ว — แก้ไขได้ทุกช่อง หรือแตะเลือกรายการอื่นด้านล่าง</span>' +
+        '<button type="button" class="ix-link" data-act="dev-form-clear">ล้างฟอร์ม</button></div>';
+    }
+    if (!recallEnabled()) return '';
+    return '<div class="mt-3 text-sm flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl px-3 py-2" style="background:#EEF3FA;color:#0B234A">' +
+      '<span>เคยสั่งกับเราแล้ว?</span><button type="button" class="ix-link" style="color:#0B234A;font-weight:600" data-act="recall-open">ดึงข้อมูลเดิมด้วยเบอร์โทร</button></div>';
+  }
+
+  /* ---- นำรายการที่จำไว้ลงฟอร์ม ---- */
+  function applyTruck(t) {
+    form.truck_plate = t ? t.plate || '' : '';
+    form.driver_name = t ? t.driver_name || '' : '';
+    form.driver_phone = t ? t.driver_phone || '' : '';
+  }
+  function applyCompany(c) {
+    form.want_tax = !!c;
+    form.company_name = c ? c.company_name || '' : '';
+    form.tax_id = c ? c.tax_id || '' : '';
+    form.tax_branch = (c && c.tax_branch) || 'สำนักงานใหญ่';
+    form.billing_address = c ? c.billing_address || '' : '';
+  }
+  /** เลือกผู้สั่งซื้อ → กรอกชื่อ + เบอร์ และเดาบริษัท/รถที่เคยใช้คู่กันครั้งล่าสุดให้ (ยังแตะเลือกรายการอื่นได้) */
+  function applyPerson(p) {
+    form.customer_name = p.name || '';
+    form.phone = p.phone || '';
+    var c = bookFind('companies', p.company), t = bookFind('trucks', p.truck);
+    if (c) applyCompany(c);
+    if (t) applyTruck(t);
+  }
+  /** นำค่าจาก form ลงช่องกรอกที่มีอยู่โดยไม่วาดฟอร์มใหม่ — โฟกัสและการแตะที่กำลังเกิดขึ้นไม่หลุด */
+  function syncFormInputs() {
+    U.qsa('[data-f]', app).forEach(function (el) {
+      var k = el.getAttribute('data-f');
+      var val = form[k] === undefined || form[k] === null ? '' : form[k];
+      if (el.type === 'checkbox') el.checked = !!val;
+      else if (el.type === 'radio') el.checked = String(val) === el.value;
+      else if (el !== document.activeElement) el.value = val;
+    });
+    syncOrderSections();
+    renderAllBookChips();
+  }
+  /**
+   * พิมพ์เสร็จหนึ่งช่องแล้วตรงกับรายการที่จำไว้พอดี → เติม "ช่องที่ยังว่าง" ที่เกี่ยวข้องให้
+   * ไม่ทับสิ่งที่ผู้ใช้พิมพ์ไว้ และไม่เดาเมื่อมีมากกว่าหนึ่งรายการที่ตรง (ให้แตะเลือกเองจากตัวเลือก) — คืน true ถ้าเติม
+   */
+  function autoFillFrom(k) {
+    var filled = false, list, hit;
+    function blank(f) { return !String(form[f] === undefined || form[f] === null ? '' : form[f]).trim(); }
+    function fill(f, v) { if (blank(f) && v) { form[f] = v; filled = true; } }
+    if (!member && (k === 'customer_name' || k === 'phone')) {
+      list = bookList('people').filter(function (e) {
+        return k === 'phone' ? phoneScore(form.phone, e.phone) === 3 : (!!normName(form.customer_name) && normName(form.customer_name) === normName(e.name));
+      });
+      if (list.length !== 1) return false;
+      hit = list[0];
+      if (k === 'phone') fill('customer_name', hit.name); else fill('phone', hit.phone);
+      var c = bookFind('companies', hit.company), t = bookFind('trucks', hit.truck);
+      if (c && !form.want_tax && blank('company_name') && blank('tax_id')) { applyCompany(c); filled = true; }
+      if (t && blank('truck_plate')) { applyTruck(t); filled = true; }
+    } else if (k === 'tax_id' || k === 'company_name') {
+      list = bookList('companies').filter(function (e) {
+        return k === 'tax_id' ? (digits(form.tax_id).length === 13 && digits(form.tax_id) === digits(e.tax_id))
+          : (!!normCompany(form.company_name) && normCompany(form.company_name) === normCompany(e.company_name));
+      });
+      if (list.length !== 1) return false;
+      hit = list[0];
+      fill('company_name', hit.company_name);
+      fill('tax_id', hit.tax_id);
+      fill('billing_address', hit.billing_address);
+      if (hit.tax_branch && hit.tax_branch !== form.tax_branch && (blank('tax_branch') || form.tax_branch === 'สำนักงานใหญ่')) { form.tax_branch = hit.tax_branch; filled = true; }
+    } else if (k === 'truck_plate') {
+      list = bookList('trucks').filter(function (e) { return plateScore(form.truck_plate, e.plate) === 3; });
+      if (list.length !== 1) return false;
+      fill('driver_name', list[0].driver_name);
+      fill('driver_phone', list[0].driver_phone);
+    }
+    return filled;
+  }
+  /** สั่งซื้อสำเร็จ → จำผู้สั่งซื้อ บริษัท และรถของออเดอร์นี้ไว้ในเครื่อง พร้อมจับคู่ว่าใช้คู่กัน (สมาชิกจำเฉพาะบริษัท เพราะข้อมูลอื่นอยู่ในบัญชี) */
+  function rememberOrder(payload) {
+    var b = loadBook(), cKey = '', tKey = '';
+    if (form.want_tax && (payload.tax_id || payload.company_name)) {
+      cKey = bookPut(b, 'companies', { company_name: payload.company_name, tax_id: payload.tax_id, tax_branch: payload.tax_branch, billing_address: payload.billing_address });
+    }
+    if (!member) {
+      if (payload.truck_plate) tKey = bookPut(b, 'trucks', { plate: payload.truck_plate, driver_name: payload.driver_name, driver_phone: payload.driver_phone });
+      var pKey = bookPut(b, 'people', { name: payload.customer_name, phone: phoneKey(payload.phone) });
+      b.people.forEach(function (p) {
+        if (bookKeyOf('people', p) !== pKey) return;
+        p.company = cKey;              // ครั้งล่าสุดไม่ขอใบกำกับ → ครั้งหน้าไม่เดาบริษัทให้
+        if (tKey) p.truck = tKey;      // ออเดอร์จัดส่งไม่มีรถ → คงรถคันล่าสุดไว้
+      });
+    }
+    saveBook(b);
+  }
+  /** นำผลการดึงข้อมูลเดิมจากระบบ (เบอร์โทร + หลักฐาน) เข้าสมุดในเครื่อง — คืน key ของผู้สั่งซื้อ */
+  function mergeRecall(res) {
+    var b = loadBook();
+    var pr = res.profile || {}, latest = res.latest || {};
+    var companies = isArr(res.companies) ? res.companies : (pr.tax_id || pr.company_name ? [pr] : []);
+    var trucks = isArr(res.trucks) ? res.trucks : (pr.trucks || []);
+    // ใส่จากเก่าไปใหม่ ให้รายการล่าสุดอยู่บนสุด — รายการที่ผู้ใช้เคยลบจากเครื่องนี้จะไม่ถูกเติมกลับ
+    companies.slice().reverse().forEach(function (c) {
+      bookPut(b, 'companies', { company_name: c.company_name, tax_id: digits(c.tax_id), tax_branch: c.tax_branch, billing_address: c.billing_address }, true);
+    });
+    trucks.slice().reverse().forEach(function (t) {
+      bookPut(b, 'trucks', { plate: t.plate, driver_name: t.driver_name, driver_phone: t.driver_phone }, true);
+    });
+    function has(kind, key) { return !!key && b[kind].some(function (e) { return bookKeyOf(kind, e) === key; }); }
+    var cKey = bookKeyOf('companies', { tax_id: latest.company_tax_id, company_name: latest.company_name });
+    var tKey = plateKey(latest.truck_plate);
+    // รถของออเดอร์ล่าสุดถูกลบจากเครื่องไปแล้ว → เดาเป็นคันล่าสุดถัดไปที่ยังจำไว้
+    if (!has('trucks', tKey)) {
+      tKey = '';
+      trucks.forEach(function (t) { if (!tKey && has('trucks', plateKey(t.plate))) tKey = plateKey(t.plate); });
+    }
+    var pKey = bookPut(b, 'people', { name: pr.customer_name, phone: phoneKey(pr.phone) });
+    b.people.forEach(function (p) {
+      if (bookKeyOf('people', p) !== pKey) return;
+      p.company = has('companies', cKey) ? cKey : '';
+      p.truck = tKey || (has('trucks', p.truck) ? p.truck : '');
+    });
+    saveBook(b);
+    return pKey;
+  }
+
+  /** หน้าต่างจัดการข้อมูลที่จำไว้ในเครื่องนี้ — ลบได้ทีละรายการ (เช่น เบอร์เก่า รถคันเก่า) โดยไม่ต้องเป็นสมาชิก */
+  function openBookManage() {
+    var META = { people: ['ผู้สั่งซื้อ', 'user'], companies: ['บริษัท / ใบกำกับภาษี', 'doc'], trucks: ['รถที่เคยใช้', 'truck'] };
+    var m = U.modal({
+      title: 'ข้อมูลที่จำไว้ในเครื่องนี้',
+      html: '<div id="bk-body"></div>',
+      footer: '<button type="button" class="wp-btn wp-btn-danger" data-all>ลบทั้งหมด</button><button type="button" class="wp-btn wp-btn-gold" data-done>เสร็จ</button>'
+    });
+    var body = m.body.querySelector('#bk-body');
+    function refreshPage() {
+      renderAllBookChips();
+      if (st.route === 'history') render();
+    }
+    function draw() {
+      var b = loadBook();
+      body.innerHTML = '<p class="wp-muted text-sm mt-0 mb-3">เก็บอยู่ในเครื่องนี้เท่านั้น ใช้ช่วยกรอกฟอร์มสั่งซื้อ ลบรายการที่ไม่ใช้แล้วได้ เช่น เบอร์เก่า หรือรถคันเก่า<br>' +
+        'ออเดอร์ที่สั่งไปแล้วและเอกสารในระบบของร้านไม่ถูกลบ</p>' +
+        BOOK_KINDS.map(function (kind) {
+          var rows = b[kind];
+          return '<div class="mb-4"><div class="wp-label inline-flex items-center gap-1">' + U.icon(META[kind][1]) + esc(META[kind][0]) + ' (' + rows.length + ')</div>' +
+            (rows.length ? '<div class="flex flex-col divide-y divide-slate-200 rounded-xl border border-slate-200">' + rows.map(function (e) {
+              var tx = chipText(kind, e);
+              return '<div class="flex items-center gap-3 px-3 py-2"><div class="flex-1 min-w-0"><div class="font-medium" style="overflow-wrap:anywhere">' + esc(tx[0]) + '</div>' +
+                (tx[1] ? '<div class="wp-muted text-sm num">' + esc(tx[1]) + '</div>' : '') + '</div>' +
+                '<button type="button" class="wp-btn wp-btn-danger wp-btn-sm" data-rm="' + kind + '" data-k="' + esc(bookKeyOf(kind, e)) + '" aria-label="ลบ ' + esc(tx[0]) + '">' + U.icon('trash') + 'ลบ</button></div>';
+            }).join('') + '</div>' : '<div class="wp-muted text-sm">ไม่มีรายการ</div>') + '</div>';
+        }).join('');
+      U.qsa('[data-rm]', body).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          bookRemove(btn.getAttribute('data-rm'), btn.getAttribute('data-k'));
+          draw();
+          refreshPage();
+          U.toast('ลบออกจากเครื่องนี้แล้ว', 'ok');
+        });
+      });
+    }
+    m.foot.querySelector('[data-done]').addEventListener('click', function () { m.close(); });
+    m.foot.querySelector('[data-all]').addEventListener('click', function () {
+      U.confirm({
+        title: 'ลบข้อมูลที่จำไว้ทั้งหมด', okText: 'ลบทั้งหมด', danger: true,
+        message: 'ลบผู้สั่งซื้อ บริษัท และรถ ที่จำไว้ในเครื่องนี้ทั้งหมด\n(รายการออเดอร์ในหน้าประวัติยังอยู่ และออเดอร์ในระบบของร้านไม่ถูกลบ)'
+      }).then(function (yes) {
+        if (!yes) return;
+        var b = loadBook();
+        BOOK_KINDS.forEach(function (kind) { b[kind].forEach(function (e) { var k = bookKeyOf(kind, e); if (b.hidden[kind].indexOf(k) < 0) b.hidden[kind].push(k); }); b[kind] = []; });
+        saveBook(b);
+        draw();
+        refreshPage();
+        U.toast('ลบข้อมูลที่จำไว้แล้ว', 'ok');
+      });
+    });
+    draw();
+  }
+
+  /**
+   * หน้าต่าง "ดึงข้อมูลเดิม": เบอร์โทร + ทะเบียนรถที่เคยใช้ (หรือรหัสออเดอร์เดิม)
+   * ต้องมีหลักฐานจากออเดอร์เดิมเสมอ — เบอร์โทรอย่างเดียวคนอื่นรู้ได้ จึงใช้เปิดดูข้อมูลไม่ได้
+   */
+  function openRecall() {
+    var m = U.modal({
+      title: 'ดึงข้อมูลเดิมของคุณ',
+      html: '<p class="mt-0 mb-3">สำหรับลูกค้าที่เคยสั่งซื้อแล้ว ระบบจะกรอกข้อมูลเดิมให้ และแสดงประวัติสั่งซื้อในเครื่องนี้</p>' +
+        '<div class="wp-field"><label class="wp-label" for="rc-phone">เบอร์โทรที่เคยใช้สั่งซื้อ</label>' +
+        '<input class="wp-input" id="rc-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="08x-xxx-xxxx" value="' + esc(validPhone(form.phone) ? form.phone : '') + '"></div>' +
+        '<div class="wp-field"><label class="wp-label" for="rc-proof">ทะเบียนรถที่เคยใช้ หรือรหัสออเดอร์เดิม</label>' +
+        '<input class="wp-input" id="rc-proof" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="เช่น 70-1234 หรือ WP-000000-XXXXX">' +
+        '<div class="wp-help">ใช้ยืนยันว่าเป็นเจ้าของข้อมูล เพื่อไม่ให้คนอื่นที่รู้เบอร์โทรของคุณเปิดดูข้อมูลและประวัติสั่งซื้อได้</div></div>',
+      footer: '<button type="button" class="wp-btn wp-btn-gold" data-go>' + U.icon('search') + 'ดึงข้อมูลเดิม</button>'
+    });
+    var phoneEl = m.body.querySelector('#rc-phone'), proofEl = m.body.querySelector('#rc-proof'), btn = m.foot.querySelector('[data-go]');
+    function go() {
+      if (!validPhone(phoneEl.value)) { U.toast('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง', 'error'); phoneEl.focus(); return; }
+      if (String(proofEl.value).trim().length < 4) { U.toast('กรุณากรอกทะเบียนรถที่เคยใช้ หรือรหัสออเดอร์เดิม', 'error'); proofEl.focus(); return; }
+      U.busy(btn, WPAPI.call('public.recallCustomer', { phone: phoneEl.value, proof: String(proofEl.value).trim() })).then(function (res) {
+        m.close();
+        var person = bookFind('people', mergeRecall(res));
+        mergeRecent((res.orders || []).map(function (o) { return o.tracking_code; }));
+        if (person) { applyPerson(person); st.fromBook = true; }
+        st.history = null;
+        U.toast('ดึงข้อมูลเดิมแล้ว — พบ ' + (res.orders || []).length + ' ออเดอร์', 'ok');
+        render();
+      }, function (e) {
+        if (e && e.code === 'MEMBER_LOGIN_REQUIRED') {
+          m.close();
+          U.toast(e.message, 'error');
+          st.authTab = 'login'; st.afterLogin = st.route;
+          go2('profile');
+          return;
+        }
+        fail(e);
+      });
+    }
+    function go2(route) { window.location.hash = '#' + route; }
+    btn.addEventListener('click', go);
+    [phoneEl, proofEl].forEach(function (el) {
+      el.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); go(); } });
+    });
+    (phoneEl.value ? proofEl : phoneEl).focus();
   }
 
   function renderOrder(v) {
@@ -873,13 +1342,16 @@
       deliveryCard +
 
       '<div class="wp-card wp-card-pad"><div class="wp-card-title">' + U.icon('user') + '<span>2. ข้อมูลผู้สั่งซื้อ</span></div>' +
-      '<div class="mt-3 grid sm:grid-cols-2 gap-x-4">' +
+      guestFormNote() +
+      '<div id="ix-people-chips" class="mt-3"></div>' +
+      '<div class="grid sm:grid-cols-2 gap-x-4">' +
       field('ชื่อ-นามสกุล ผู้สั่งซื้อ', 'customer_name', { req: true, ph: 'เช่น สมชาย ใจดี', attrs: ' autocomplete="name" maxlength="120"' }) +
       field('เบอร์โทรศัพท์', 'phone', { req: true, type: 'tel', ph: '08x-xxx-xxxx', attrs: ' autocomplete="tel" inputmode="tel" maxlength="20"' }) +
       '</div>' +
       '<label class="flex items-center gap-2 cursor-pointer select-none"><input type="checkbox" data-f="want_tax"' + (form.want_tax ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:#0B234A">' +
       '<span class="font-medium">ต้องการใบกำกับภาษีในนามบริษัท</span></label>' +
-      '<div id="ix-tax" class="mt-3 grid sm:grid-cols-2 gap-x-4" hidden>' +
+      '<div id="ix-company-chips" class="mt-3"></div>' +
+      '<div id="ix-tax" class="grid sm:grid-cols-2 gap-x-4" hidden>' +
       field('ชื่อบริษัท / ห้างร้าน', 'company_name', { ph: 'เช่น บริษัท ตัวอย่าง จำกัด', cls: 'sm:col-span-2', attrs: ' autocomplete="organization" maxlength="160"' }) +
       field('เลขประจำตัวผู้เสียภาษี (13 หลัก)', 'tax_id', { req: true, ph: '0000000000000', attrs: ' inputmode="numeric" maxlength="17"' }) +
       field('สำนักงานใหญ่ / สาขาที่', 'tax_branch', { ph: 'สำนักงานใหญ่', attrs: ' maxlength="60"' }) +
@@ -906,7 +1378,7 @@
       '<aside class="lg:sticky" style="top:5.5rem"><div class="wp-card wp-card-pad" id="ix-summary"></div></aside>' +
       '</form>';
     renderCartBox();
-    renderTruckChips();
+    renderAllBookChips();
     renderSummary();
     syncOrderSections();
     if (isDelivery()) quoteFee();
@@ -979,6 +1451,8 @@
       var btn = app.querySelector('[data-submit]');
       U.busy(btn, WPAPI.call('public.submitOrder', payload)).then(function (res) {
         saveRecent(res.tracking_code);
+        rememberOrder(payload);   // จำไว้ในเครื่องนี้ เพื่อกรอกให้และให้เลือกครั้งหน้า (ไม่ต้องสมัครสมาชิก)
+        if (!member) st.fromBook = true;
         st.done = res;
         st.history = null;
         cart = [];
@@ -1050,7 +1524,7 @@
           '<span class="font-display font-medium num">' + esc(c) + '</span><span class="inline-flex items-center gap-1 text-sm">ดูสถานะ ' + U.icon('chevron') + '</span></a>';
       }).join('') + '</div>' : U.empty('📦', 'ยังไม่มีออเดอร์ในเครื่องนี้', 'เมื่อสั่งซื้อแล้ว รหัสออเดอร์จะแสดงที่นี่')) +
       '</div>' +
-      (member ? '<a class="wp-btn wp-btn-outline wp-btn-block mt-4" href="#history">' + U.icon('list') + 'ดูประวัติสั่งซื้อทั้งหมดของฉัน</a>' : '') +
+      '<a class="wp-btn wp-btn-outline wp-btn-block mt-4" href="#history">' + U.icon('list') + (member ? 'ดูประวัติสั่งซื้อทั้งหมดของฉัน' : 'ดูประวัติของเครื่องนี้พร้อมสถานะ') + '</a>' +
       '</div>';
   }
 
@@ -1085,7 +1559,8 @@
     if (!box) return;
     var rows = st.history || [];
     box.innerHTML = rows.length ? '<div class="grid md:grid-cols-2 gap-4">' + rows.map(historyCard).join('') + '</div>'
-      : '<div class="wp-card">' + U.empty('🧾', 'ยังไม่มีประวัติสั่งซื้อ', 'เมื่อสั่งซื้อในขณะเข้าสู่ระบบ ออเดอร์และเอกสารจะแสดงที่นี่') +
+      : '<div class="wp-card">' + (member ? U.empty('🧾', 'ยังไม่มีประวัติสั่งซื้อ', 'เมื่อสั่งซื้อในขณะเข้าสู่ระบบ ออเดอร์และเอกสารจะแสดงที่นี่')
+        : U.empty('🧾', 'ยังไม่มีออเดอร์ในเครื่องนี้', 'ออเดอร์ที่สั่งหรือเปิดดูจากเครื่องนี้จะแสดงที่นี่ โดยไม่ต้องเข้าสู่ระบบ')) +
         '<div class="text-center pb-6"><a class="wp-btn wp-btn-gold" href="#order">สั่งซื้อหิน</a></div></div>';
   }
 
@@ -1096,25 +1571,51 @@
         return '<div class="wp-card wp-card-pad"><div class="wp-skeleton" style="height:22px;width:55%"></div><div class="wp-skeleton mt-3" style="height:16px"></div><div class="wp-skeleton mt-2" style="height:16px;width:70%"></div><div class="wp-skeleton mt-4" style="height:36px;width:45%"></div></div>';
       }).join('') + '</div>';
     }
-    WPAPI.call('member.listOrders', {}).then(function (rows) {
+    // สมาชิก = ประวัติของบัญชี, ไม่ได้เข้าสู่ระบบ = ออเดอร์ตามรหัสที่จำไว้ในเครื่องนี้
+    var asMember = !!member;
+    var codes = asMember ? [] : recentCodes();
+    var req = asMember ? WPAPI.call('member.listOrders', {})
+      : WPAPI.call('public.deviceOrders', { codes: codes }).then(function (r) { return (r && r.orders) || []; });
+    req.then(function (rows) {
+      if (asMember !== !!member) return;   // เข้าสู่ระบบ/ออกจากระบบระหว่างรอ
       st.history = rows || [];
+      st.histOwner = asMember ? 'member' : 'guest';
+      // รหัสที่ระบบไม่มีแล้ว (เช่น ถูกลบ) เอาออกจากเครื่อง จะได้ไม่ถามซ้ำทุกครั้ง
+      if (!asMember) setRecent(st.history.map(function (o) { return o.tracking_code; }));
       if (st.route === 'history') drawHistory();
     }, function (e) {
       fail(e);
       var b = byId('ix-hist');
-      if (b && member) b.innerHTML = '<div class="wp-card">' + U.empty('⚠️', 'โหลดประวัติไม่สำเร็จ', '') + '<div class="text-center pb-6"><button type="button" class="wp-btn wp-btn-outline" data-act="hist-refresh">ลองใหม่</button></div></div>';
+      if (b) b.innerHTML = '<div class="wp-card">' + U.empty('⚠️', 'โหลดประวัติไม่สำเร็จ', '') + '<div class="text-center pb-6"><button type="button" class="wp-btn wp-btn-outline" data-act="hist-refresh">ลองใหม่</button></div></div>';
     });
   }
 
   function renderHistory(v) {
     var head = '<h1 class="wp-section-title"><span class="wp-gold-bar"></span>ประวัติสั่งซื้อ & เอกสาร</h1>';
+    var refresh = '<button type="button" class="wp-btn wp-btn-outline wp-btn-sm" data-act="hist-refresh">' + U.icon('refresh') + 'รีเฟรช</button>';
     if (!member) {
-      v.innerHTML = '<div class="mb-4">' + head + '</div>' + loginPrompt('เข้าสู่ระบบสมาชิกเพื่อดูประวัติสั่งซื้อ ดาวน์โหลดใบเสร็จและใบสั่งของ และแชร์ลิงก์บัตรคิวให้คนขับรถ');
+      // ไม่ได้เป็นสมาชิก: แสดงออเดอร์ที่สั่ง/เปิดดูจากเครื่องนี้ + ทางดึงประวัติเดิมด้วยเบอร์โทร
+      var codes = recentCodes();
+      v.innerHTML = '<div class="flex items-center justify-between gap-3">' + head + (codes.length ? refresh : '') + '</div>' +
+        '<p class="wp-muted mt-1 mb-4">ออเดอร์ที่สั่งหรือเปิดดูจากเครื่องนี้ — ดูได้โดยไม่ต้องเข้าสู่ระบบ</p>' +
+        '<div id="ix-hist"></div>' +
+        '<div class="grid md:grid-cols-2 gap-4 mt-4">' +
+        (recallEnabled() ? '<div class="wp-card wp-card-pad"><div class="wp-card-title">' + U.icon('search') + '<span>ไม่เห็นออเดอร์เก่าของคุณ?</span></div>' +
+          '<p class="wp-muted text-sm mt-2 mb-3">ถ้าเปลี่ยนเครื่อง ล้างข้อมูลเบราว์เซอร์ หรือไม่ได้เข้าเว็บนาน ประวัติในเครื่องอาจหายไป ดึงกลับมาได้ด้วยเบอร์โทรและทะเบียนรถที่เคยใช้สั่ง</p>' +
+          '<button type="button" class="wp-btn wp-btn-primary" data-act="recall-open">' + U.icon('search') + 'ดึงประวัติด้วยเบอร์โทร</button></div>' : '') +
+        '<div class="wp-card wp-card-pad"><div class="wp-card-title">' + U.icon('user') + '<span>ดูได้ทุกเครื่องด้วยบัญชีสมาชิก</span></div>' +
+        '<p class="wp-muted text-sm mt-2 mb-3">สมาชิกเห็นประวัติและเอกสารทั้งหมดจากทุกเครื่อง พร้อมบันทึกรถประจำไว้เลือกตอนสั่งซื้อ</p>' +
+        '<button type="button" class="wp-btn wp-btn-outline" data-act="to-login">เข้าสู่ระบบ / สมัครสมาชิก</button></div></div>' +
+        (codes.length || bookHasData() ? '<div class="mt-4 flex flex-wrap justify-center gap-x-5 gap-y-1">' +
+          (bookHasData() ? '<button type="button" class="ix-link" data-act="book-manage">จัดการข้อมูลที่จำไว้ในเครื่องนี้ (เบอร์โทร / บริษัท / รถ)</button>' : '') +
+          '<button type="button" class="ix-link" data-act="dev-clear">ล้างประวัติและข้อมูลทั้งหมดในเครื่องนี้</button></div>' : '');
+      if (!codes.length) { st.history = []; st.histOwner = 'guest'; drawHistory(); }
+      else if (st.history && st.histOwner === 'guest') drawHistory();
+      else loadHistory();
       return;
     }
-    v.innerHTML = '<div class="flex items-center justify-between gap-3 mb-4">' + head +
-      '<button type="button" class="wp-btn wp-btn-outline wp-btn-sm" data-act="hist-refresh">' + U.icon('refresh') + 'รีเฟรช</button></div><div id="ix-hist"></div>';
-    if (st.history) drawHistory(); else loadHistory();
+    v.innerHTML = '<div class="flex items-center justify-between gap-3 mb-4">' + head + refresh + '</div><div id="ix-hist"></div>';
+    if (st.history && st.histOwner === 'member') drawHistory(); else loadHistory();
   }
 
   function findHistory(code) {
@@ -1278,7 +1779,7 @@
 
   /* ---------------- หลังเข้าสู่ระบบ / ออกจากระบบ ---------------- */
   function resetMemberState() {
-    st.history = null; st.points = null; st.trucks = null;
+    st.history = null; st.histOwner = ''; st.points = null; st.trucks = null;
   }
 
   function afterAuth() {
@@ -1435,12 +1936,20 @@
         var row = app.querySelector(sel('data-row', added[0]));
         if (row && row.scrollIntoView) row.scrollIntoView({ block: 'center', behavior: 'smooth' });
         break;
+      case 'pick-person':
+      case 'pick-company':
       case 'truck-pick':
-        var tr = ((member && member.saved_trucks) || [])[Number(t.getAttribute('data-i'))];
-        if (!tr) break;
-        form.truck_plate = tr.plate || ''; form.driver_name = tr.driver_name || ''; form.driver_phone = tr.driver_phone || '';
-        ['truck_plate', 'driver_name', 'driver_phone'].forEach(function (k) { var e = byId('f-' + k); if (e) e.value = form[k]; });
-        renderTruckChips();
+        // แตะเลือกรายการที่จำไว้ → กรอกลงฟอร์ม (เลือกผู้สั่งซื้อจะเดาบริษัทและรถที่เคยใช้คู่กันให้ด้วย)
+        var bkKind = act === 'pick-person' ? 'people' : act === 'pick-company' ? 'companies' : 'trucks';
+        var bkKey = t.getAttribute('data-k'), bkEntry = null;
+        bookList(bkKind).forEach(function (e) { if (!bkEntry && bookKeyOf(bkKind, e) === bkKey) bkEntry = e; });
+        if (!bkEntry) break;
+        if (bkKind === 'people') applyPerson(bkEntry); else if (bkKind === 'companies') applyCompany(bkEntry); else applyTruck(bkEntry);
+        syncFormInputs();
+        refocus('[data-act="' + act + '"]' + sel('data-k', bkKey));
+        break;
+      case 'book-manage':
+        openBookManage();
         break;
       case 'geo':
         if (!navigator.geolocation) { U.toast('อุปกรณ์นี้ไม่รองรับการระบุตำแหน่ง', 'error'); break; }
@@ -1472,7 +1981,29 @@
         break;
       case 'recent-clear':
         try { localStorage.removeItem('wpat_recent_codes'); } catch (e) { /* ignore */ }
+        st.history = null;
         render();
+        break;
+      case 'recall-open':
+        openRecall();
+        break;
+      case 'dev-form-clear':
+        // ไม่ใช่ข้อมูลของผู้ที่กำลังสั่ง: ล้างช่องที่กรอกให้ (รายการที่จำไว้ยังอยู่ ลบได้ที่ "จัดการ / ลบ")
+        form.customer_name = ''; form.phone = '';
+        applyCompany(null); applyTruck(null);
+        st.fromBook = false;
+        render();
+        refocus('#f-customer_name');
+        break;
+      case 'dev-clear':
+        U.confirm({ title: 'ล้างข้อมูลในเครื่องนี้', message: 'ลบรายการออเดอร์และข้อมูลผู้สั่งซื้อที่จำไว้ในเครื่องนี้\n(ออเดอร์ในระบบของร้านไม่ถูกลบ ยังติดตามได้ด้วยรหัสออเดอร์)', okText: 'ล้างข้อมูล', danger: true }).then(function (yes) {
+          if (!yes) return;
+          clearDeviceData();
+          st.history = null; st.histOwner = '';
+          if (!member) initForm();
+          U.toast('ล้างข้อมูลในเครื่องนี้แล้ว', 'ok');
+          render();
+        });
         break;
       case 'hist-refresh':
         st.history = null; render();
@@ -1535,6 +2066,9 @@
       if (t.type === 'checkbox') form[k] = t.checked;
       else if (t.type === 'radio') { if (t.checked) form[k] = t.value; }
       else form[k] = t.value;
+      if (k === 'customer_name' || k === 'phone') renderBookChips('people');
+      else if (k === 'company_name' || k === 'tax_id') renderBookChips('companies');
+      else if (k === 'truck_plate') renderBookChips('trucks');
       return;
     }
     if (t.hasAttribute('data-truck') && st.trucks) {
@@ -1564,7 +2098,11 @@
     if (t.type === 'checkbox') form[k] = t.checked;
     else if (t.type === 'radio') { if (t.checked) form[k] = t.value; }
     else form[k] = t.value;
-    if (k === 'want_tax') { syncOrderSections(); }
+    if (autoFillFrom(k)) {
+      syncFormInputs();
+      U.toast('เติมข้อมูลเดิมที่จำไว้ให้แล้ว — ตรวจและแก้ไขได้', 'ok');
+    }
+    if (k === 'want_tax') { syncOrderSections(); renderBookChips('companies'); }
     else if (k === 'delivery_type') { syncOrderSections(); renderSummary(); quoteFee(); }
     else if (k === 'delivery_lat_lng') { quoteFee(); }
     else if (k === 'scheduled_date') { var h = byId('ix-date-help'); if (h) h.textContent = dateHelp(); }

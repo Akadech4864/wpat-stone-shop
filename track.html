@@ -13,8 +13,13 @@
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="js/tailwind-config.js"></script>
 <link rel="stylesheet" href="css/app.css">
+<style>
+  /* แถบเมนูล่างใช้เฉพาะจอมือถือ — จอกว้างใช้เมนูบนแถบบนแทน (เหมือนหน้าหลัก) */
+  @media (min-width: 768px) { nav.wp-tabbar.tk-tabbar { display: none; } body.wp-has-tabbar { padding-bottom: 0; } }
+  .tk-nav-on { background: rgba(255, 255, 255, .16); }
+</style>
 </head>
-<body>
+<body class="wp-has-tabbar">
 <div id="app"></div>
 <script src="js/config.js"></script>
 <script src="js/api.js"></script>
@@ -34,11 +39,24 @@
   var code = (params.get('code') || '').trim().toUpperCase();
   var boot = null, order = null, slipDraft = null, timer = null;
 
+  /**
+   * โครงหน้า: แถบบน + เนื้อหา + แถบเมนูล่างชุดเดียวกับหน้าหลัก (index.html)
+   * เพื่อให้กลับหน้าหลัก / สั่งซื้อ / ประวัติ ได้จากทุกสถานะของหน้านี้ — มือถือใช้แถบล่าง, จอกว้างใช้เมนูบนแถบบน
+   */
   function shell(inner) {
+    var links = [['home', 'หน้าแรก'], ['order', 'สั่งซื้อ'], ['track', 'ติดตามออเดอร์'], ['history', 'ประวัติ & เอกสาร']];
+    var topNav = '<nav class="hidden md:flex items-center gap-1" aria-label="เมนูหลัก">' + links.map(function (l) {
+      return '<a class="wp-btn wp-btn-ghost wp-btn-sm' + (l[0] === 'track' ? ' tk-nav-on' : '') + '" href="index.html#' + l[0] + '">' + l[1] + '</a>';
+    }).join('') + '</nav>';
+    var tabs = [['home', 'home', 'หน้าแรก'], ['order', 'cart', 'สั่งซื้อ'], ['track', 'search', 'ติดตาม'], ['history', 'list', 'ประวัติ'], ['profile', 'user', 'ฉัน']];
     return U.topbar({
-      title: 'W PAT CO.,LTD.', subtitle: 'ติดตามคำสั่งซื้อ',
-      actions: '<a class="wp-btn wp-btn-ghost wp-btn-sm" href="index.html#order">' + U.icon('cart') + '<span class="hidden sm:inline">สั่งซื้อเพิ่ม</span></a>'
-    }) + '<main class="max-w-5xl mx-auto px-4 py-5">' + inner + '</main>';
+      title: 'W PAT CO.,LTD.', subtitle: 'ติดตามคำสั่งซื้อ', home: 'index.html#home',
+      actions: topNav + '<a class="wp-btn wp-btn-ghost wp-btn-sm md:hidden" href="index.html#home">' + U.icon('home') + '<span>หน้าหลัก</span></a>'
+    }) + '<main class="max-w-5xl mx-auto px-4 py-5">' + inner + '</main>' +
+      '<nav class="wp-tabbar tk-tabbar no-print" aria-label="เมนูหลัก">' + tabs.map(function (t) {
+        var on = t[0] === 'track';
+        return '<a href="index.html#' + t[0] + '"' + (on ? ' class="active" aria-current="page"' : '') + '>' + U.icon(t[1]) + '<span>' + t[2] + '</span></a>';
+      }).join('') + '</nav>';
   }
 
   /* ---------------- ไม่มีรหัส / ไม่พบ ---------------- */
@@ -67,7 +85,7 @@
     try {
       var list = JSON.parse(localStorage.getItem('wpat_recent_codes') || '[]').filter(function (x) { return x !== c; });
       list.unshift(c);
-      localStorage.setItem('wpat_recent_codes', JSON.stringify(list.slice(0, 10)));
+      localStorage.setItem('wpat_recent_codes', JSON.stringify(list.slice(0, 30)));
     } catch (e) { /* ignore */ }
   }
 
