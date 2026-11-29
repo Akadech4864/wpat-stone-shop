@@ -85,7 +85,13 @@
       '.ix-how-ico .wp-icon{width:28px;height:28px}' +
       '.ix-glass{display:flex;align-items:center;gap:.7rem;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);border-radius:1rem;padding:.7rem .9rem}' +
       '.ix-glass .wp-icon{width:24px;height:24px;color:#EAB338}' +
-      '.ix-code{font-family:Prompt,sans-serif;font-weight:700;font-size:1.7rem;letter-spacing:.04em;color:#0B234A;background:#FDF6E3;border:2px dashed #EAB338;border-radius:1rem;padding:.7rem 1rem;display:inline-block;word-break:break-all}' +
+      /* กล่องรหัสติดตาม + ปุ่มคัดลอกรหัส (ขนาดตัวอักษรย่อตามความกว้างจอ ให้รหัสกับปุ่มอยู่บรรทัดเดียวบนมือถือ) */
+      '.ix-code{font-family:Prompt,sans-serif;font-weight:700;font-size:clamp(1rem,calc((100vw - 152px) / 10.6),1.7rem);letter-spacing:.04em;color:#0B234A;background:#FDF6E3;border:2px dashed #EAB338;border-radius:1rem;padding:.5rem .55rem .5rem 1rem;display:inline-flex;align-items:center;gap:.6rem;max-width:100%}' +
+      '.ix-code-text{white-space:nowrap;min-width:0;overflow:hidden}' +
+      '.ix-code-copy{flex:none;width:44px;height:44px;border-radius:.75rem;border:1.5px solid #EAB338;color:#0B234A;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s,color .15s}' +
+      'button.ix-code-copy{background:#fff}button.ix-code-copy:hover{background:#FBEFC9}button.ix-code-copy.done{background:#15803D;border-color:#15803D;color:#fff}' +
+      '.ix-code-copy .wp-icon{width:22px;height:22px}' +
+      '.ix-code-copy:focus-visible{outline:3px solid rgba(11,35,74,.45);outline-offset:2px}' +
       '.ix-chip{display:inline-flex;align-items:center;gap:.35rem;border:1px solid #CBD5E1;background:#fff;border-radius:999px;padding:.35rem .8rem;font-size:.88rem;cursor:pointer;font-family:inherit;color:#0B234A;min-height:38px}' +
       'button.ix-chip{background:#fff}button.ix-chip.on{background:#EEF3FA}' +
       '.ix-chip.on{border-color:#0B234A;font-weight:600}' +
@@ -986,6 +992,16 @@
     });
   }
 
+  /** ย่อขนาดตัวอักษรของรหัสติดตามจนเห็นครบทุกตัว (รหัสต้องไม่ถูกตัดไม่ว่าจอจะแคบแค่ไหน) */
+  function fitCode() {
+    var box = app.querySelector('.ix-code'), txt = app.querySelector('.ix-code-text');
+    if (!box || !txt) return;
+    box.style.fontSize = '';
+    var size = parseFloat(getComputedStyle(box).fontSize) || 20;
+    while (txt.scrollWidth > txt.clientWidth + 1 && size > 11) { size -= 1; box.style.fontSize = size + 'px'; }
+  }
+  window.addEventListener('resize', fitCode);
+
   function renderDone(v) {
     var r = st.done;
     var code = String(r.tracking_code || '');
@@ -993,7 +1009,8 @@
       '<div class="mx-auto flex items-center justify-center rounded-full" style="width:68px;height:68px;background:#F0FDF4;color:#15803D">' + U.icon('check', 'w-9 h-9') + '</div>' +
       '<h1 class="font-display font-semibold text-xl text-[#0B234A] mt-3">ส่งคำสั่งซื้อเรียบร้อยแล้ว</h1>' +
       '<p class="wp-muted mt-1 mb-3">รหัสติดตามออเดอร์ของคุณ</p>' +
-      '<div class="ix-code num">' + esc(code) + '</div>' +
+      '<div class="ix-code"><span class="ix-code-text num">' + esc(code) + '</span>' +
+      '<button type="button" class="ix-code-copy" data-act="copy-code" data-code="' + esc(code) + '" aria-label="คัดลอกรหัสติดตาม ' + esc(code) + '" title="คัดลอกรหัส">' + U.icon('copy') + '</button></div>' +
       '<div class="mt-3">ยอดรวมโดยประมาณ <b class="num">' + U.money(r.total_amount) + '</b> บาท</div>' +
       '<div class="wp-alert wp-alert-info mt-4 text-left"><b>ขั้นตอนต่อไป</b><ol class="list-decimal pl-5 mt-1 mb-0">' +
       '<li>รอแอดมินตรวจสอบและยืนยันยอดชำระ</li><li>โอนเงินแล้วแนบสลิปในหน้าติดตามออเดอร์</li>' +
@@ -1010,6 +1027,9 @@
         '<div class="wp-muted text-sm">บันทึกข้อมูลและทะเบียนรถประจำ ดูประวัติและเอกสารย้อนหลังได้ทุกเมื่อ</div></div>' +
         '<button type="button" class="wp-btn wp-btn-primary" data-act="to-register">สมัครสมาชิก</button></div>') +
       '</div>';
+    fitCode();
+    /* ฟอนต์ Prompt อาจโหลดเสร็จทีหลังและกว้างกว่าฟอนต์สำรอง → วัดซ้ำอีกครั้ง */
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitCode);
   }
 
   /* ================================================================== ติดตาม */
@@ -1442,6 +1462,13 @@
         break;
       case 'copy-link':
         U.copy(absUrl(trackHref(t.getAttribute('data-code') || '')));
+        break;
+      case 'copy-code':
+        /* คัดลอกเฉพาะรหัสติดตาม แล้วเปลี่ยนไอคอนเป็นเครื่องหมายถูกชั่วครู่ให้เห็นว่าคัดลอกแล้ว */
+        U.copy(t.getAttribute('data-code') || '');
+        t.classList.add('done');
+        t.innerHTML = U.icon('check');
+        setTimeout(function () { if (document.body.contains(t)) { t.classList.remove('done'); t.innerHTML = U.icon('copy'); } }, 1600);
         break;
       case 'recent-clear':
         try { localStorage.removeItem('wpat_recent_codes'); } catch (e) { /* ignore */ }
