@@ -1,0 +1,1392 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B234A">
+<title>สั่งซื้อหินก่อสร้าง | W PAT CO.,LTD.</title>
+<link rel="icon" href="assets/logo-wpat-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="js/tailwind-config.js"></script>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body class="wp-has-tabbar">
+<div id="app"></div>
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/liff-init.js"></script>
+<script>
+/**
+ * index.html — หน้าหลักลูกค้า (Guest & Member) รองรับ LINE LIFF
+ * เส้นทาง (hash): #home แคตตาล็อก | #order สั่งซื้อ | #track ติดตาม | #history ประวัติ & เอกสาร | #profile สมาชิก
+ * ข้อความจากผู้ใช้/ฐานข้อมูลทุกจุดผ่าน WPUI.esc() ก่อนต่อเป็น HTML
+ */
+(function () {
+  'use strict';
+  var U = window.WPUI, esc = U.esc;
+  var CFG = window.WPAT_CONFIG || {};
+  var app = document.getElementById('app');
+  var ROUTES = ['home', 'order', 'track', 'history', 'profile'];
+  var CODE_RE = /^WP-\d{6}-[A-Z0-9]{4,8}$/;
+
+  var boot = null;        // ผลจาก public.bootstrap
+  var member = null;      // ข้อมูลสมาชิก (null = Guest)
+  var prodById = {};
+  var cart = [];          // [{ product_id, quantity }]
+  var form = {};          // ค่าฟอร์มสั่งซื้อ
+  var st = {
+    route: '', cat: '', q: '', how: 0, authTab: 'login', afterLogin: '',
+    done: null, history: null, points: null, trucks: null, fee: 0, feeSeq: 0
+  };
+
+  /* ------------------------------------------------------------------ CSS เฉพาะหน้า */
+  (function () {
+    var css =
+      '#app *,#app *::before,#app *::after{box-sizing:border-box}' +
+      /* กัน Preflight ของ Tailwind ([type=button]{background:transparent}) ทับสีปุ่ม */
+      'button.wp-btn-primary{background:var(--navy)}button.wp-btn-primary:hover{background:var(--navy-700)}' +
+      'button.wp-btn-gold{background:var(--gold)}button.wp-btn-gold:hover{background:#F0C050}' +
+      'button.wp-btn-outline{background:#fff}button.wp-btn-outline:hover{background:var(--navy-50)}' +
+      'button.wp-btn-danger{background:#fff}button.wp-btn-danger:hover{background:#FEF2F2}' +
+      'button.wp-btn-success{background:var(--ok)}button.wp-btn-line{background:#06C755}button.wp-btn-line:hover{background:#05B34C}' +
+      'button.wp-x{background:#F1F5F9}button.wp-tab{background:#fff}button.wp-tab.active{background:var(--navy)}' +
+      '@media (min-width:768px){nav.wp-tabbar.ix-mobile{display:none}body.wp-has-tabbar{padding-bottom:0}}' +
+      '.ix-nav-on{background:rgba(255,255,255,.16)}' +
+      '.ix-clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}' +
+      '.ix-bubble{position:absolute;top:3px;left:50%;margin-left:7px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#EAB338;color:#071833;font-size:.7rem;font-weight:700;line-height:18px;text-align:center}' +
+      '.ix-qty{display:inline-flex;align-items:center;border:1px solid #CBD5E1;border-radius:.7rem;overflow:hidden;background:#fff}' +
+      '.ix-qty button{width:42px;height:44px;border:0;background:#F1F5F9;font-size:1.3rem;line-height:1;cursor:pointer;color:#0B234A;font-family:inherit}' +
+      '.ix-qty button:hover{background:#E2E8F0}' +
+      '.ix-qty input{width:78px;height:44px;border:0;text-align:center;font:inherit;font-weight:600;outline:none;background:#fff;-moz-appearance:textfield}' +
+      '.ix-qty input::-webkit-outer-spin-button,.ix-qty input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}' +
+      '.ix-qty input:focus{background:#FDF6E3}' +
+      '.ix-card{display:flex;flex-direction:column;overflow:hidden;transition:box-shadow .15s,transform .15s}' +
+      '.ix-card:hover{box-shadow:0 10px 26px rgba(11,35,74,.13);transform:translateY(-2px)}' +
+      '.ix-thumb{height:150px;background:#E8EEF7;position:relative;overflow:hidden}' +
+      '.ix-thumb img{width:100%;height:100%;object-fit:cover;display:block}' +
+      '.ix-sku{position:absolute;left:.7rem;top:.7rem;background:rgba(7,24,51,.82);color:#fff;font-family:Prompt,sans-serif;font-size:.75rem;font-weight:600;padding:.12rem .55rem;border-radius:999px;letter-spacing:.03em}' +
+      '.ix-how{display:flex;flex-direction:column;align-items:center;gap:.35rem;padding:.7rem .2rem;border-radius:1rem;border:1px solid #E2E8F0;background:#fff;cursor:pointer;font-family:Prompt,sans-serif;color:#64748B;min-height:84px;transition:all .15s}' +
+      'button.ix-how{background:#fff}button.ix-how.on{background:#0B234A}' +
+      '.ix-how.on{border-color:#0B234A;color:#fff;box-shadow:0 8px 20px rgba(11,35,74,.25)}' +
+      '.ix-how-n{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;background:#EEF3FA;color:#0B234A}' +
+      '.ix-how.on .ix-how-n{background:#EAB338;color:#071833}' +
+      '.ix-how-t{font-size:.72rem;line-height:1.2;text-align:center}' +
+      '@media (min-width:640px){.ix-how-t{font-size:.88rem}}' +
+      '.ix-how-ico{width:52px;height:52px;border-radius:14px;background:#EEF3FA;color:#0B234A;display:flex;align-items:center;justify-content:center;flex:none}' +
+      '.ix-how-ico .wp-icon{width:28px;height:28px}' +
+      '.ix-glass{display:flex;align-items:center;gap:.7rem;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);border-radius:1rem;padding:.7rem .9rem}' +
+      '.ix-glass .wp-icon{width:24px;height:24px;color:#EAB338}' +
+      '.ix-code{font-family:Prompt,sans-serif;font-weight:700;font-size:1.7rem;letter-spacing:.04em;color:#0B234A;background:#FDF6E3;border:2px dashed #EAB338;border-radius:1rem;padding:.7rem 1rem;display:inline-block;word-break:break-all}' +
+      '.ix-chip{display:inline-flex;align-items:center;gap:.35rem;border:1px solid #CBD5E1;background:#fff;border-radius:999px;padding:.35rem .8rem;font-size:.88rem;cursor:pointer;font-family:inherit;color:#0B234A;min-height:38px}' +
+      'button.ix-chip{background:#fff}button.ix-chip.on{background:#EEF3FA}' +
+      '.ix-chip.on{border-color:#0B234A;font-weight:600}' +
+      '.ix-radio{display:flex;gap:.7rem;align-items:flex-start;border:1px solid #CBD5E1;border-radius:.9rem;padding:.75rem .9rem;cursor:pointer;background:#fff}' +
+      '.ix-radio.on{border-color:#0B234A;background:#EEF3FA;box-shadow:0 0 0 3px rgba(11,35,74,.08)}' +
+      '.ix-radio input{margin-top:.3rem;accent-color:#0B234A;width:18px;height:18px;flex:none}';
+    var s = document.createElement('style');
+    s.textContent = css;
+    document.head.appendChild(s);
+  })();
+
+  /* ------------------------------------------------------------------ ตัวช่วย */
+  function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function digits(s) { return String(s === null || s === undefined ? '' : s).replace(/\D/g, ''); }
+  function validPhone(s) {
+    var d = digits(s);
+    if (d.indexOf('66') === 0 && d.length >= 11) d = '0' + d.substring(2);
+    return /^0\d{8,9}$/.test(d);
+  }
+  function addDays(dateStr, n) {
+    var d = new Date(String(dateStr) + 'T00:00:00Z');
+    if (isNaN(d.getTime())) return dateStr;
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().substring(0, 10);
+  }
+  function trackHref(code) { return 'track.html?code=' + encodeURIComponent(code); }
+  function absUrl(rel) { try { return new URL(rel, location.href).href; } catch (e) { return rel; } }
+  function fail(e) { U.toast((e && e.message) || 'เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง', 'error'); }
+  function byId(id) { return document.getElementById(id); }
+  function view() { return byId('ix-view'); }
+  function todayStr() { return (boot && boot.order_rules && boot.order_rules.today) || U.today(); }
+  function maxDateStr() { return addDays(todayStr(), Number(boot && boot.order_rules && boot.order_rules.advance_days_max) || 0); }
+  function deliveryEnabled() { return !!(boot && boot.flags && boot.flags.store_delivery); }
+  function isDelivery() { return deliveryEnabled() && form.delivery_type === 'STORE_DELIVERY'; }
+  function vatNote() {
+    var v = (boot && boot.vat) || {};
+    if (v.mode === 'EXCLUSIVE') return 'ราคายังไม่รวม VAT ' + U.qty(v.rate) + '%';
+    if (v.mode === 'INCLUDED') return 'ราคารวม VAT ' + U.qty(v.rate) + '% แล้ว';
+    return '';
+  }
+
+  function recentCodes() {
+    try {
+      var a = JSON.parse(localStorage.getItem('wpat_recent_codes') || '[]');
+      return Object.prototype.toString.call(a) === '[object Array]' ? a.filter(function (c) { return CODE_RE.test(String(c)); }).slice(0, 10) : [];
+    } catch (e) { return []; }
+  }
+  function saveRecent(code) {
+    var a = recentCodes().filter(function (c) { return c !== code; });
+    a.unshift(code);
+    try { localStorage.setItem('wpat_recent_codes', JSON.stringify(a.slice(0, 10))); } catch (e) { /* โหมดส่วนตัว */ }
+  }
+
+  /* ------------------------------------------------------------------ ตะกร้า */
+  function loadCart() {
+    try {
+      var a = JSON.parse(sessionStorage.getItem('wpat_cart') || '[]');
+      cart = Object.prototype.toString.call(a) === '[object Array]' ? a : [];
+    } catch (e) { cart = []; }
+  }
+  function saveCart() {
+    try { sessionStorage.setItem('wpat_cart', JSON.stringify(cart)); } catch (e) { /* ignore */ }
+    updateCartCount();
+  }
+  /** ตัดสินค้าที่ไม่มี/ยังไม่กำหนดราคา และบังคับให้ทั้งออเดอร์มาจากโรงโม่เดียว */
+  function cleanCart() {
+    var quarry = null;
+    var out = [];
+    cart.forEach(function (it) {
+      var p = it && prodById[it.product_id];
+      if (!p || !p.has_price) return;
+      if (quarry === null) quarry = p.quarry_id;
+      if (p.quarry_id !== quarry) return;
+      if (out.some(function (x) { return x.product_id === p.product_id; })) return;
+      var q = U.num(it.quantity);
+      out.push({ product_id: p.product_id, quantity: q >= p.min_order ? q : p.min_order });
+    });
+    cart = out;
+  }
+  function cartQuarry() { return cart.length && prodById[cart[0].product_id] ? prodById[cart[0].product_id].quarry_id : ''; }
+  function findCart(id) {
+    for (var i = 0; i < cart.length; i++) if (cart[i].product_id === id) return cart[i];
+    return null;
+  }
+  function addToCart(id, silent) {
+    var p = prodById[id];
+    if (!p || !p.has_price) { if (!silent) U.toast('สินค้านี้ยังไม่ได้กำหนดราคา กรุณาสอบถามแอดมิน', 'error'); return false; }
+    if (findCart(id)) return true;
+    var q = cartQuarry();
+    if (q && q !== p.quarry_id) {
+      if (!silent) U.toast('ออเดอร์เดียวรับหินได้จากโรงโม่เดียว กรุณาสั่งแยกออเดอร์', 'error');
+      return false;
+    }
+    if (cart.length >= 10) { if (!silent) U.toast('สั่งได้สูงสุด 10 รายการต่อออเดอร์', 'error'); return false; }
+    cart.push({ product_id: id, quantity: p.min_order });
+    st.done = null;
+    saveCart();
+    if (!silent) U.toast('เพิ่ม "' + p.name + '" ลงรายการแล้ว', 'ok');
+    return true;
+  }
+  function totals() {
+    var sub = 0;
+    cart.forEach(function (it) {
+      var p = prodById[it.product_id];
+      if (p) sub += round2(U.num(it.quantity) * U.num(p.price_per_unit));
+    });
+    var fee = isDelivery() ? U.num(st.fee) : 0;
+    var v = (boot && boot.vat) || { mode: 'NONE', rate: 0 };
+    var rate = U.num(v.rate);
+    var net = round2(sub + fee);
+    var vat = 0, total = net;
+    if (v.mode === 'EXCLUSIVE') { vat = round2(net * rate / 100); total = round2(net + vat); }
+    else if (v.mode === 'INCLUDED') { vat = round2(net * rate / (100 + rate)); }
+    return { subtotal: round2(sub), fee: fee, net: net, vat: vat, total: total, mode: v.mode, rate: rate };
+  }
+
+  /* ------------------------------------------------------------------ ข้อมูลตั้งต้น */
+  function setBoot(b) {
+    boot = b || {};
+    boot.products = boot.products || [];
+    boot.quarries = boot.quarries || [];
+    boot.time_slots = boot.time_slots || [];
+    prodById = {};
+    boot.products.forEach(function (p) { prodById[p.product_id] = p; });
+    member = boot.member || null;
+    if (member) WPAuth.updateMember(member);
+    cleanCart();
+    saveCartQuiet();
+  }
+  function saveCartQuiet() { try { sessionStorage.setItem('wpat_cart', JSON.stringify(cart)); } catch (e) { /* ignore */ } }
+
+  function initForm() {
+    var m = member || {};
+    var maxDays = Number(boot && boot.order_rules && boot.order_rules.advance_days_max) || 0;
+    var trucks = m.saved_trucks || [];
+    var one = trucks.length === 1 ? trucks[0] : null;
+    form = {
+      customer_name: m.full_name || '', phone: m.phone || '',
+      want_tax: !!m.tax_id, company_name: m.company_name || '', tax_id: m.tax_id || '',
+      tax_branch: m.tax_branch || 'สำนักงานใหญ่', billing_address: m.billing_address || '',
+      truck_plate: one ? one.plate : '', driver_name: one ? (one.driver_name || '') : '', driver_phone: one ? (one.driver_phone || '') : '',
+      scheduled_date: maxDays >= 1 ? addDays(todayStr(), 1) : todayStr(), scheduled_time_slot: '',
+      customer_note: '', delivery_type: 'SELF_PICKUP',
+      delivery_address: m.default_delivery_address || '', delivery_lat_lng: ''
+    };
+    st.fee = 0;
+  }
+
+  /* ------------------------------------------------------------------ โครงหน้า */
+  function renderShell() {
+    app.innerHTML = '<div id="ix-top"></div>' +
+      '<main id="ix-view" class="max-w-6xl mx-auto px-4 py-5 md:py-7"></main>' +
+      '<nav id="ix-tabbar" class="wp-tabbar ix-mobile no-print" aria-label="เมนูหลัก"></nav>';
+  }
+
+  function renderTop() {
+    var links = [['home', 'หน้าแรก'], ['order', 'สั่งซื้อ'], ['track', 'ติดตามออเดอร์'], ['history', 'ประวัติ & เอกสาร']];
+    var nav = '<nav class="hidden md:flex items-center gap-1" aria-label="เมนูหลัก">' + links.map(function (l) {
+      return '<a class="wp-btn wp-btn-ghost wp-btn-sm' + (st.route === l[0] ? ' ix-nav-on' : '') + '" href="#' + l[0] + '">' + l[1] + '</a>';
+    }).join('') + '</nav>';
+    var who = member ? String(member.full_name || 'สมาชิก') : 'เข้าสู่ระบบ';
+    var userBtn = '<a class="wp-btn wp-btn-ghost wp-btn-sm' + (st.route === 'profile' ? ' ix-nav-on' : '') + '" href="#profile" title="' + esc(member ? 'ข้อมูลสมาชิก' : 'เข้าสู่ระบบ / สมัครสมาชิก') + '">' +
+      U.icon('user') + '<span class="hidden sm:inline" style="max-width:9rem;overflow:hidden;text-overflow:ellipsis">' + esc(who) + '</span></a>';
+    var cartBtn = '<a class="wp-btn wp-btn-gold wp-btn-sm" href="#order" aria-label="รายการสั่งซื้อ">' + U.icon('cart') +
+      '<span class="num" data-cart-count>' + cart.length + '</span></a>';
+    byId('ix-top').innerHTML = U.topbar({
+      title: CFG.COMPANY_NAME || 'W PAT CO.,LTD.', subtitle: 'สั่งซื้อหินก่อสร้างออนไลน์', home: '#home',
+      actions: nav + userBtn + cartBtn
+    });
+  }
+
+  function renderTabbar() {
+    var tabs = [['home', 'home', 'หน้าแรก'], ['order', 'cart', 'สั่งซื้อ'], ['track', 'search', 'ติดตาม'], ['history', 'list', 'ประวัติ'], ['profile', 'user', 'ฉัน']];
+    byId('ix-tabbar').innerHTML = tabs.map(function (t) {
+      var on = st.route === t[0];
+      return '<a href="#' + t[0] + '"' + (on ? ' class="active" aria-current="page"' : '') + '>' + U.icon(t[1]) + '<span>' + t[2] + '</span>' +
+        (t[0] === 'order' && cart.length ? '<span class="ix-bubble num">' + cart.length + '</span>' : '') + '</a>';
+    }).join('');
+  }
+
+  function updateCartCount() {
+    var c = document.querySelector('[data-cart-count]');
+    if (c) c.textContent = String(cart.length);
+    if (byId('ix-tabbar')) renderTabbar();
+  }
+
+  /* ------------------------------------------------------------------ Router */
+  function currentRoute() {
+    var h = (location.hash || '').replace(/^#/, '').split(/[?&]/)[0];
+    return ROUTES.indexOf(h) >= 0 ? h : 'home';
+  }
+  function go(route) {
+    if (currentRoute() === route) render(); else location.hash = '#' + route;
+  }
+  function render() {
+    if (!boot) return;
+    var prev = st.route;
+    st.route = currentRoute();
+    renderTop();
+    renderTabbar();
+    var v = view();
+    if (st.route === 'order') renderOrder(v);
+    else if (st.route === 'track') renderTrack(v);
+    else if (st.route === 'history') renderHistory(v);
+    else if (st.route === 'profile') renderProfile(v);
+    else renderHome(v);
+    if (prev !== st.route) window.scrollTo(0, 0);
+  }
+
+  /* ================================================================== หน้าแรก / แคตตาล็อก */
+  function hashStr(s) {
+    var h = 2166136261;
+    s = String(s);
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h * 16777619) >>> 0; }
+    return h || 1;
+  }
+  /** ภาพประกอบกองหิน (SVG) ขนาดเม็ดหินตามชนิดสินค้า — ใช้เมื่อยังไม่มีรูปจริง */
+  function stoneArt(p) {
+    var name = String(p.name || '');
+    var cfg = /ฝุ่น/.test(name) ? [1.5, 3.5, 130] : /3\/8/.test(name) ? [4, 7, 64] : /1\/2/.test(name) ? [6, 10, 44] :
+      /3\/4/.test(name) ? [8, 13, 32] : /คลุก/.test(name) ? [2.5, 14, 56] : /(ใหญ่|ลิปแลป|เรียง)/.test(name) ? [20, 34, 10] : [7, 13, 32];
+    var seed = hashStr(p.product_id || name);
+    function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
+    var pal = ['#94A3B8', '#64748B', '#CBD5E1', '#475569', '#B6C2D2', '#7C8BA1'];
+    var out = '';
+    for (var i = 0; i < cfg[2]; i++) {
+      var r = cfg[0] + rnd() * (cfg[1] - cfg[0]);
+      var cx = rnd() * 320, cy = 152 - Math.pow(rnd(), 1.5) * 118;
+      var n = 5 + Math.floor(rnd() * 3), rot = rnd() * Math.PI, pts = [];
+      for (var k = 0; k < n; k++) {
+        var a = rot + (k / n) * Math.PI * 2, rr = r * (0.72 + rnd() * 0.42);
+        pts.push((cx + Math.cos(a) * rr).toFixed(1) + ',' + (cy + Math.sin(a) * rr * 0.82).toFixed(1));
+      }
+      out += '<polygon points="' + pts.join(' ') + '" fill="' + pal[Math.floor(rnd() * pal.length)] + '" stroke="#334155" stroke-opacity=".28" stroke-width=".6"/>';
+    }
+    return '<svg viewBox="0 0 320 150" preserveAspectRatio="xMidYMid slice" style="width:100%;height:100%;display:block" aria-hidden="true">' +
+      '<rect width="320" height="150" fill="#E8EEF7"/><rect y="120" width="320" height="30" fill="#D5DFEC"/>' + out + '</svg>';
+  }
+
+  function categories() {
+    var seen = {}, out = [];
+    boot.products.forEach(function (p) { if (p.category && !seen[p.category]) { seen[p.category] = 1; out.push(p.category); } });
+    return out;
+  }
+
+  function productCard(p) {
+    var blocked = cartQuarry() && cartQuarry() !== p.quarry_id;
+    var btn;
+    if (!p.has_price) {
+      btn = '<button type="button" class="wp-btn wp-btn-outline wp-btn-block" disabled>สอบถามราคา</button>';
+      var oa = boot.company && boot.company.line_oa_id;
+      if (oa) btn += '<a class="block text-center text-sm mt-2 underline text-[#0B234A]" target="_blank" rel="noopener" href="https://line.me/R/ti/p/' + encodeURIComponent(oa) + '">สอบถามทาง LINE</a>';
+    } else if (findCart(p.product_id)) {
+      btn = '<a href="#order" class="wp-btn wp-btn-primary wp-btn-block">' + U.icon('check') + 'อยู่ในรายการ — ไปสั่งซื้อ</a>';
+    } else if (blocked) {
+      btn = '<button type="button" class="wp-btn wp-btn-outline wp-btn-block" disabled title="ออเดอร์เดียวรับหินได้จากโรงโม่เดียว">รับคนละโรงโม่ (สั่งแยกออเดอร์)</button>';
+    } else {
+      btn = '<button type="button" class="wp-btn wp-btn-gold wp-btn-block" data-act="add" data-id="' + esc(p.product_id) + '">' + U.icon('plus') + 'เพิ่มลงรายการ</button>';
+    }
+    var thumb = p.image_url && /^(https:\/\/|data:image\/)/.test(p.image_url)
+      ? '<img src="' + esc(p.image_url) + '" alt="' + esc(p.name) + '" loading="lazy">' : stoneArt(p);
+    var price = p.has_price
+      ? '<div class="flex items-baseline gap-2 flex-wrap"><span class="font-display font-semibold text-2xl text-[#0B234A] num">' + U.money(p.price_per_unit) + '</span>' +
+        '<span class="wp-muted">บาท/' + esc(p.unit) + '</span></div>' + (vatNote() ? '<div class="wp-muted text-xs">' + esc(vatNote()) + '</div>' : '')
+      : '<div class="font-display font-medium text-lg text-slate-500">สอบถามราคา</div>';
+    return '<article class="wp-card ix-card">' +
+      '<div class="ix-thumb">' + thumb + (p.sku ? '<span class="ix-sku">' + esc(p.sku) + '</span>' : '') + '</div>' +
+      '<div class="p-4 flex flex-col gap-2 flex-1">' +
+      '<div class="flex items-start justify-between gap-2"><h3 class="font-display font-semibold text-lg text-[#0B234A] leading-snug">' + esc(p.name) + '</h3>' +
+      (p.category ? '<span class="wp-badge wp-badge-slate">' + esc(p.category) + '</span>' : '') + '</div>' +
+      (p.size_spec ? '<div class="text-sm"><span class="wp-muted">ขนาด:</span> ' + esc(p.size_spec) + '</div>' : '') +
+      (p.description ? '<p class="text-sm wp-muted ix-clamp2 m-0">' + esc(p.description) + '</p>' : '') +
+      '<div class="mt-auto pt-2">' + price + '</div>' +
+      '<div class="flex flex-wrap gap-x-4 gap-y-1 text-sm wp-muted">' +
+      '<span>ขั้นต่ำ ' + U.qty(p.min_order) + ' ' + esc(p.unit) + '</span>' +
+      (p.quarry_name ? '<span class="inline-flex items-center gap-1">' + U.icon('map') + esc(p.quarry_name) + '</span>' : '') + '</div>' +
+      '<div class="pt-1">' + btn + '</div></div></article>';
+  }
+
+  function renderCats() {
+    var box = byId('ix-cats');
+    if (!box) return;
+    var cats = categories();
+    if (cats.length < 2) { box.innerHTML = ''; return; }
+    box.innerHTML = '<button type="button" class="wp-tab' + (!st.cat ? ' active' : '') + '" data-act="cat" data-cat="">ทั้งหมด</button>' +
+      cats.map(function (c) {
+        return '<button type="button" class="wp-tab' + (st.cat === c ? ' active' : '') + '" data-act="cat" data-cat="' + esc(c) + '">' + esc(c) + '</button>';
+      }).join('');
+  }
+
+  function renderGrid() {
+    var box = byId('ix-grid');
+    if (!box) return;
+    var q = st.q.trim().toLowerCase();
+    var list = boot.products.filter(function (p) {
+      if (st.cat && p.category !== st.cat) return false;
+      if (!q) return true;
+      return [p.name, p.sku, p.size_spec, p.description, p.category, p.quarry_name].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+    box.innerHTML = list.length ? list.map(productCard).join('')
+      : '<div class="sm:col-span-2 lg:col-span-3 wp-card">' + U.empty('🔎', 'ไม่พบสินค้าที่ค้นหา', 'ลองเปลี่ยนคำค้นหรือเลือกหมวด "ทั้งหมด"') + '</div>';
+  }
+
+  var HOW = [
+    { s: 'เลือกหิน', t: 'เลือกหิน & นัดวันเข้ารับ', icon: 'cart', d: 'เลือกชนิดและปริมาณหิน กรอกทะเบียนรถ แล้วเลือกวันและช่วงเวลาที่จะเข้ารับที่โรงโม่ ไม่ต้องสมัครสมาชิกก็สั่งได้ ระบบจะออกรหัสติดตาม (WP-...) ให้ทันที' },
+    { s: 'ยืนยัน', t: 'แอดมินยืนยันออเดอร์', icon: 'check', d: 'แอดมินตรวจสอบคิวและยืนยันยอดชำระ คุณดูความคืบหน้าได้จากลิงก์ติดตาม และหากผูก LINE ไว้ ระบบจะแจ้งเตือนให้อัตโนมัติทุกขั้นตอน' },
+    { s: 'ชำระเงิน', t: 'โอนเงิน & แนบสลิป', icon: 'upload', d: 'โอนเงินตามยอดและเลขบัญชีที่แสดงในหน้าติดตามออเดอร์ แล้วอัปโหลดรูปสลิปในหน้าเดียวกันได้เลย' },
+    { s: 'รับเอกสาร', t: 'รับใบเสร็จ + ใบสั่งของ และแชร์ให้คนขับ', icon: 'doc', d: 'เมื่อแอดมินยืนยันรับเงิน ระบบออกใบเสร็จรับเงินและใบสั่งของให้อัตโนมัติ กดแชร์ลิงก์บัตรคิวรับหิน (ไม่แสดงราคา) ให้คนขับรถทาง LINE ได้ในคลิกเดียว' },
+    { s: 'รับหิน', t: 'รถเข้ารับหินที่โรงโม่', icon: 'truck', d: 'คนขับแสดง QR บัตรคิวที่หน้าโรงโม่ ตักหินและชั่งน้ำหนัก เมื่อปล่อยรถระบบจะแจ้งผลพร้อมรูปใบชั่งน้ำหนักให้คุณทันที' }
+  ];
+
+  function renderHow() {
+    var box = byId('ix-how');
+    if (!box) return;
+    var cur = HOW[st.how] || HOW[0];
+    box.innerHTML = '<h2 class="wp-section-title"><span class="wp-gold-bar"></span>ขั้นตอนการสั่งซื้อ</h2>' +
+      '<p class="wp-muted mt-1 mb-0">แตะแต่ละขั้นเพื่อดูรายละเอียด</p>' +
+      '<div class="mt-4 grid grid-cols-5 gap-2 md:gap-3">' + HOW.map(function (s, i) {
+        var on = i === st.how;
+        return '<button type="button" class="ix-how' + (on ? ' on' : '') + '" data-act="how" data-i="' + i + '" aria-pressed="' + on + '">' +
+          '<span class="ix-how-n">' + (i + 1) + '</span><span class="ix-how-t">' + esc(s.s) + '</span></button>';
+      }).join('') + '</div>' +
+      '<div class="wp-card wp-card-pad mt-3 flex gap-4 items-start" style="border-left:5px solid #EAB338" aria-live="polite">' +
+      '<div class="ix-how-ico">' + U.icon(cur.icon) + '</div><div class="min-w-0">' +
+      '<div class="font-display font-semibold text-[#0B234A]">ขั้นที่ ' + (st.how + 1) + ' — ' + esc(cur.t) + '</div>' +
+      '<p class="mt-1 mb-0">' + esc(cur.d) + '</p>' +
+      (st.how < HOW.length - 1
+        ? '<button type="button" class="wp-btn wp-btn-ghost wp-btn-sm mt-2" data-act="how" data-i="' + (st.how + 1) + '">ขั้นถัดไป ' + U.icon('chevron') + '</button>'
+        : '<a href="#order" class="wp-btn wp-btn-gold wp-btn-sm mt-2">เริ่มสั่งซื้อเลย</a>') +
+      '</div></div>';
+  }
+
+  function quarriesHtml() {
+    if (!boot.quarries.length) return '';
+    return '<section class="mt-10" id="quarries"><h2 class="wp-section-title"><span class="wp-gold-bar"></span>โรงโม่ & แผนที่เข้ารับหิน</h2>' +
+      '<div class="mt-4 grid gap-4 ' + (boot.quarries.length > 1 ? 'md:grid-cols-2' : '') + '">' + boot.quarries.map(function (q) {
+        var map = U.mapsUrl(q);
+        var rules = String(q.truck_rules || '').split(/\s*[•\n]\s*/).filter(function (x) { return x; });
+        return '<div class="wp-card wp-card-pad"><div class="wp-card-title">' + U.icon('map') + '<span>' + esc(q.name) + '</span></div>' +
+          '<dl class="wp-kv mt-3">' +
+          (q.address ? '<dt>ที่อยู่</dt><dd>' + esc(q.address) + '</dd>' : '') +
+          (q.operating_hours ? '<dt>เวลาทำการ</dt><dd>' + esc(q.operating_hours) + '</dd>' : '') +
+          (q.contact_phone ? '<dt>โทรศัพท์</dt><dd><a class="underline text-[#0B234A]" href="tel:' + esc(digits(q.contact_phone)) + '">' + esc(q.contact_phone) + '</a></dd>' : '') +
+          '</dl>' +
+          (rules.length ? '<div class="wp-alert wp-alert-warn mt-3"><b>กฎรถบรรทุกเข้าโรงโม่</b><ul class="mt-1 mb-0 pl-5 list-disc">' +
+            rules.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul></div>' : '') +
+          (map ? '<a class="wp-btn wp-btn-primary mt-3" target="_blank" rel="noopener" href="' + esc(map) + '">' + U.icon('nav') + 'นำทาง Google Maps</a>' : '') +
+          '</div>';
+      }).join('') + '</div></section>';
+  }
+
+  function footerHtml() {
+    var c = boot.company || {};
+    return '<footer class="mt-12 pt-6 border-t border-slate-200 text-sm wp-muted">' +
+      '<div class="flex flex-col md:flex-row md:justify-between gap-4"><div>' +
+      '<div class="font-display font-semibold text-[#0B234A] text-base">' + esc(c.name_th || CFG.COMPANY_NAME_TH || '') + '</div>' +
+      '<div>' + esc(c.name || CFG.COMPANY_NAME || '') + '</div>' +
+      (c.address ? '<div class="mt-1">' + esc(c.address) + '</div>' : '') +
+      (c.phone ? '<div>โทร <a class="underline" href="tel:' + esc(digits(c.phone)) + '">' + esc(c.phone) + '</a></div>' : '') +
+      '</div><div class="md:text-right"><div>สำหรับพนักงาน</div>' +
+      '<a class="underline" href="admin.html">แอดมิน / ผู้บริหาร</a> • <a class="underline" href="quarry.html">ฝ่ายโรงโม่หิน</a></div></div>' +
+      '<div class="mt-4 pb-2 text-xs">© ' + esc(c.name || 'W PAT CO.,LTD.') + '</div></footer>';
+  }
+
+  function renderHome(v) {
+    var c = boot.company || {};
+    var feats = [['cart', 'ไม่ต้องสมัครสมาชิกก็สั่งได้'], ['search', 'ติดตามทุกขั้นตอนในลิงก์เดียว'], ['qr', 'บัตรคิวดิจิทัลให้คนขับ (ไม่แสดงราคา)']];
+    v.innerHTML =
+      '<section class="rounded-3xl overflow-hidden text-white shadow-lg" style="background:linear-gradient(135deg,#071833,#0B234A 55%,#12356B)">' +
+      '<div class="p-6 md:p-10 grid md:grid-cols-5 gap-6 items-center"><div class="md:col-span-3">' +
+      '<span class="wp-badge wp-badge-gold">' + esc(c.name_th || CFG.COMPANY_NAME_TH || 'W PAT CO.,LTD.') + '</span>' +
+      '<h1 class="font-display font-semibold mt-3" style="font-size:clamp(1.6rem,4.6vw,2.5rem);line-height:1.2">สั่งหินก่อสร้างออนไลน์<br>' +
+      '<span style="color:#EAB338">จองคิวรถ • แนบสลิป • ติดตามได้ทุกขั้น</span></h1>' +
+      '<p class="mt-3 mb-0 text-slate-200" style="max-width:36rem">เลือกชนิดหิน นัดวันเวลาเข้ารับที่โรงโม่ รับใบเสร็จและบัตรคิวสำหรับคนขับรถ ครบจบในลิงก์เดียว</p>' +
+      '<div class="mt-5 flex flex-wrap gap-3">' +
+      '<a href="#order" class="wp-btn wp-btn-gold wp-btn-lg">' + U.icon('cart') + 'สั่งซื้อหิน</a>' +
+      '<a href="#track" class="wp-btn wp-btn-lg" style="background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.38)">' + U.icon('search') + 'ติดตามออเดอร์</a>' +
+      '</div></div>' +
+      '<div class="md:col-span-2 flex flex-col gap-3">' + feats.map(function (f) {
+        return '<div class="ix-glass">' + U.icon(f[0]) + '<span>' + f[1] + '</span></div>';
+      }).join('') + '</div></div></section>' +
+
+      '<section class="mt-8" id="catalog">' +
+      '<div class="flex flex-col md:flex-row md:items-end md:justify-between gap-3">' +
+      '<div><h2 class="wp-section-title"><span class="wp-gold-bar"></span>แคตตาล็อกหินก่อสร้าง</h2>' +
+      '<p class="wp-muted mt-1 mb-0">' + esc(vatNote() || 'ราคาต่อหน่วยล่าสุด') + (member ? ' • ราคาสำหรับบัญชีสมาชิกของคุณ' : '') + '</p></div>' +
+      '<div class="relative md:w-72"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">' + U.icon('search') + '</span>' +
+      '<input class="wp-input" style="padding-left:2.5rem" type="search" data-search placeholder="ค้นหาชนิดหิน เช่น 3/4, หินคลุก" aria-label="ค้นหาสินค้า" value="' + esc(st.q) + '"></div>' +
+      '</div>' +
+      '<div class="wp-tabs mt-4" id="ix-cats"></div>' +
+      '<div class="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" id="ix-grid"></div>' +
+      '</section>' +
+      '<section class="mt-10" id="ix-how"></section>' +
+      quarriesHtml() + footerHtml();
+    renderCats();
+    renderGrid();
+    renderHow();
+  }
+
+  /* ================================================================== สั่งซื้อ */
+  function field(label, name, o) {
+    o = o || {};
+    var id = 'f-' + name;
+    var val = form[name] === undefined || form[name] === null ? '' : form[name];
+    var common = ' id="' + id + '" data-f="' + name + '"' + (o.attrs || '');
+    var input = o.type === 'textarea'
+      ? '<textarea class="wp-textarea"' + common + ' placeholder="' + esc(o.ph || '') + '">' + esc(val) + '</textarea>'
+      : '<input class="wp-input"' + common + ' type="' + (o.type || 'text') + '" value="' + esc(val) + '" placeholder="' + esc(o.ph || '') + '">';
+    return '<div class="wp-field' + (o.cls ? ' ' + o.cls : '') + '"><label class="wp-label" for="' + id + '">' + esc(label) +
+      (o.req ? ' <span class="req">*</span>' : '') + '</label>' + input +
+      (o.help !== undefined ? '<div class="wp-help"' + (o.helpId ? ' id="' + o.helpId + '"' : '') + '>' + esc(o.help) + '</div>' : '') + '</div>';
+  }
+
+  function dateHelp() {
+    var d = form.scheduled_date;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(d))) return 'เลือกวันที่จะเข้ารับหิน';
+    return 'วัน' + U.thaiDayName(d) + 'ที่ ' + U.thaiDate(d);
+  }
+
+  function cartRow(it) {
+    var p = prodById[it.product_id];
+    var id = esc(p.product_id);
+    return '<div class="py-3 flex flex-wrap items-center gap-3">' +
+      '<div class="flex-1" style="min-width:150px"><div class="font-display font-medium text-[#0B234A]">' + esc(p.name) + '</div>' +
+      '<div class="wp-muted text-sm">' + (p.size_spec ? esc(p.size_spec) + ' • ' : '') + '<span class="num">' + U.money(p.price_per_unit) + '</span> บาท/' + esc(p.unit) +
+      ' • ขั้นต่ำ ' + U.qty(p.min_order) + ' ' + esc(p.unit) + '</div></div>' +
+      '<div class="flex items-center gap-2"><div class="ix-qty">' +
+      '<button type="button" data-act="qty-dec" data-id="' + id + '" aria-label="ลดจำนวน ' + esc(p.name) + '">−</button>' +
+      '<input type="number" inputmode="decimal" step="any" min="' + esc(p.min_order) + '" value="' + esc(it.quantity) + '" data-qty="' + id + '" aria-label="จำนวน ' + esc(p.name) + '">' +
+      '<button type="button" data-act="qty-inc" data-id="' + id + '" aria-label="เพิ่มจำนวน ' + esc(p.name) + '">+</button>' +
+      '</div><span class="wp-muted text-sm">' + esc(p.unit) + '</span></div>' +
+      '<div class="text-right font-semibold num" style="width:7.5rem" data-line="' + id + '">' + U.money(round2(U.num(it.quantity) * p.price_per_unit)) + '</div>' +
+      '<button type="button" class="wp-x" data-act="rm" data-id="' + id + '" aria-label="ลบ ' + esc(p.name) + '">×</button></div>';
+  }
+
+  function renderCartBox() {
+    var box = byId('ix-cart');
+    if (!box) return;
+    var html = cart.length
+      ? '<div class="flex flex-col divide-y divide-slate-200">' + cart.map(cartRow).join('') + '</div>'
+      : U.empty('🪨', 'ยังไม่ได้เลือกหิน', 'เลือกชนิดหินจากรายการด้านล่าง หรือดูรายละเอียดในแคตตาล็อก');
+    var q = cartQuarry();
+    var options = boot.products.filter(function (p) { return p.has_price && !findCart(p.product_id) && (!q || p.quarry_id === q); });
+    if (options.length && cart.length < 10) {
+      html += '<div class="mt-4 flex flex-col sm:flex-row gap-2">' +
+        '<select class="wp-select" id="ix-add-select" aria-label="เลือกหินที่ต้องการเพิ่ม">' + options.map(function (p) {
+          return '<option value="' + esc(p.product_id) + '">' + esc(p.name + (p.size_spec ? ' (' + p.size_spec + ')' : '') + ' — ' + U.money(p.price_per_unit) + ' บาท/' + p.unit) + '</option>';
+        }).join('') + '</select>' +
+        '<button type="button" class="wp-btn wp-btn-outline" data-act="add-select">' + U.icon('plus') + 'เพิ่มรายการ</button></div>';
+    }
+    var hasOther = q && boot.products.some(function (p) { return p.quarry_id !== q; });
+    html += '<div class="wp-help mt-2">' + (hasOther ? 'ออเดอร์เดียวรับหินได้จากโรงโม่เดียว — สินค้าจากโรงโม่อื่นกรุณาสั่งแยกออเดอร์ • ' : '') +
+      '<a class="underline" href="#home">ดูแคตตาล็อกทั้งหมด</a></div>';
+    box.innerHTML = html;
+  }
+
+  function renderSummary() {
+    var box = byId('ix-summary');
+    if (!box) return;
+    var t = totals();
+    function row(label, value, strong) {
+      return '<div class="flex justify-between gap-3' + (strong ? ' font-semibold' : '') + '"><span>' + label + '</span><span class="num">' + value + '</span></div>';
+    }
+    var lines = cart.map(function (it) {
+      var p = prodById[it.product_id];
+      return '<div class="flex justify-between gap-3 text-sm"><span>' + esc(p.name) + ' × ' + U.qty(it.quantity) + ' ' + esc(p.unit) + '</span>' +
+        '<span class="num">' + U.money(round2(U.num(it.quantity) * p.price_per_unit)) + '</span></div>';
+    }).join('');
+    var quarry = null;
+    boot.quarries.forEach(function (q) { if (q.quarry_id === cartQuarry()) quarry = q; });
+    box.innerHTML = '<div class="wp-card-title">' + U.icon('doc') + '<span>สรุปคำสั่งซื้อ</span></div>' +
+      '<div class="mt-3 flex flex-col gap-1">' + (lines || '<div class="wp-muted text-sm">ยังไม่มีรายการ</div>') + '</div>' +
+      '<hr class="my-3 border-slate-200">' +
+      '<div class="flex flex-col gap-1">' + row('ยอดสินค้า', U.money(t.subtotal)) +
+      (isDelivery() ? row('ค่าขนส่ง (โดยประมาณ)', U.money(t.fee)) : '') +
+      (t.mode === 'EXCLUSIVE' ? row('ภาษีมูลค่าเพิ่ม ' + U.qty(t.rate) + '%', U.money(t.vat)) : '') +
+      (t.mode === 'INCLUDED' ? '<div class="wp-muted text-sm">รวมภาษีมูลค่าเพิ่ม ' + U.qty(t.rate) + '% แล้ว (' + U.money(t.vat) + ' บาท)</div>' : '') +
+      '</div><hr class="my-3 border-slate-200">' +
+      '<div class="flex justify-between items-baseline gap-3"><span class="font-display font-medium">ยอดรวมโดยประมาณ</span>' +
+      '<span class="font-display font-semibold text-2xl text-[#0B234A] num">' + U.money(t.total) + ' <span class="text-base font-normal">บาท</span></span></div>' +
+      (quarry ? '<div class="mt-3 text-sm inline-flex items-start gap-1 wp-muted">' + U.icon('map') + '<span>' + (isDelivery() ? 'ต้นทาง: ' : 'รับที่: ') + esc(quarry.name) + '</span></div>' : '') +
+      '<div class="wp-alert wp-alert-info mt-3 text-sm">ยอดชำระจริงจะยืนยันโดยแอดมิน จากนั้นจึงโอนเงินและแนบสลิปในหน้าติดตามออเดอร์</div>' +
+      '<button class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block mt-4" data-submit' + (cart.length ? '' : ' disabled') + '>' + U.icon('check') + 'ยืนยันสั่งซื้อ</button>';
+  }
+
+  function renderTruckChips() {
+    var box = byId('ix-truck-chips');
+    if (!box) return;
+    var trucks = (member && member.saved_trucks) || [];
+    if (!trucks.length) { box.innerHTML = ''; return; }
+    var cur = String(form.truck_plate || '').replace(/[\s\-.]/g, '').toUpperCase();
+    box.innerHTML = '<div class="wp-label">เลือกจากรถประจำของคุณ</div><div class="flex flex-wrap gap-2 mb-3">' + trucks.map(function (t, i) {
+      var on = cur && cur === String(t.plate).replace(/[\s\-.]/g, '').toUpperCase();
+      return '<button type="button" class="ix-chip' + (on ? ' on' : '') + '" data-act="truck-pick" data-i="' + i + '">' + U.icon('truck') +
+        esc(t.plate) + (t.driver_name ? ' <span class="wp-muted" style="font-weight:400">' + esc(t.driver_name) + '</span>' : '') + '</button>';
+    }).join('') + '</div>';
+  }
+
+  function syncOrderSections() {
+    var tax = byId('ix-tax'), dv = byId('ix-delivery-fields'), tr = byId('ix-truck');
+    if (tax) tax.hidden = !form.want_tax;
+    if (dv) dv.hidden = !isDelivery();
+    if (tr) tr.hidden = isDelivery();
+    U.qsa('.ix-radio', app).forEach(function (l) {
+      var inp = l.querySelector('input');
+      l.classList.toggle('on', !!(inp && inp.checked));
+    });
+  }
+
+  function quoteFee() {
+    if (!isDelivery() || !cartQuarry()) { st.fee = 0; renderSummary(); return; }
+    var seq = ++st.feeSeq;
+    WPAPI.call('public.quoteDelivery', { quarry_id: cartQuarry(), delivery_lat_lng: form.delivery_lat_lng }).then(function (r) {
+      if (seq !== st.feeSeq) return;
+      st.fee = U.num(r && r.delivery_fee);
+      renderSummary();
+    }, function () { /* แสดงค่าขนส่งเดิมไว้ก่อน แอดมินจะยืนยันยอดจริง */ });
+  }
+
+  function renderOrder(v) {
+    if (st.done) { renderDone(v); return; }
+    var slots = boot.time_slots;
+    var deliveryCard = '';
+    if (deliveryEnabled()) {
+      deliveryCard = '<div class="wp-card wp-card-pad"><div class="wp-card-title">' + U.icon('truck') + '<span>รูปแบบการรับสินค้า</span></div>' +
+        '<div class="mt-3 grid sm:grid-cols-2 gap-3">' +
+        '<label class="ix-radio"><input type="radio" name="delivery_type" data-f="delivery_type" value="SELF_PICKUP"' + (form.delivery_type !== 'STORE_DELIVERY' ? ' checked' : '') + '>' +
+        '<span><b class="font-display font-medium">นำรถมารับเองที่โรงโม่</b><br><span class="wp-muted text-sm">ได้บัตรคิวดิจิทัลสำหรับคนขับรถ</span></span></label>' +
+        '<label class="ix-radio"><input type="radio" name="delivery_type" data-f="delivery_type" value="STORE_DELIVERY"' + (form.delivery_type === 'STORE_DELIVERY' ? ' checked' : '') + '>' +
+        '<span><b class="font-display font-medium">ให้ร้านจัดส่งถึงหน้างาน</b><br><span class="wp-muted text-sm">คิดค่าขนส่งตามระยะทาง</span></span></label></div>' +
+        '<div id="ix-delivery-fields" class="mt-4" hidden>' +
+        field('ที่อยู่หน้างานสำหรับจัดส่ง', 'delivery_address', { type: 'textarea', req: true, ph: 'บ้านเลขที่ ซอย ถนน ตำบล อำเภอ จังหวัด และจุดสังเกต' }) +
+        '<div class="wp-field"><label class="wp-label" for="f-delivery_lat_lng">พิกัดหน้างาน (ละติจูด,ลองจิจูด)</label>' +
+        '<div class="flex flex-col sm:flex-row gap-2"><input class="wp-input" id="f-delivery_lat_lng" data-f="delivery_lat_lng" inputmode="decimal" placeholder="เช่น 14.123456,100.654321" value="' + esc(form.delivery_lat_lng) + '">' +
+        '<button type="button" class="wp-btn wp-btn-outline" data-act="geo">' + U.icon('nav') + 'ใช้ตำแหน่งปัจจุบัน</button></div>' +
+        '<div class="wp-help">ปักหมุดเพื่อให้ระบบคำนวณค่าขนส่งโดยประมาณ (แอดมินจะยืนยันยอดจริงอีกครั้ง)</div></div>' +
+        '</div></div>';
+    }
+
+    v.innerHTML =
+      '<div class="flex flex-wrap items-center justify-between gap-3 mb-4">' +
+      '<h1 class="wp-section-title"><span class="wp-gold-bar"></span>สั่งซื้อหินก่อสร้าง</h1>' +
+      (member ? '<span class="wp-badge wp-badge-navy">' + U.icon('user') + esc(member.full_name || 'สมาชิก') + '</span>'
+        : '<a href="#profile" class="wp-btn wp-btn-outline wp-btn-sm">' + U.icon('user') + 'เข้าสู่ระบบ / สมัครสมาชิก</a>') + '</div>' +
+      '<form data-form="order" novalidate class="grid lg:grid-cols-3 gap-5 items-start">' +
+      '<div class="lg:col-span-2 flex flex-col gap-5">' +
+
+      '<div class="wp-card wp-card-pad"><div class="wp-card-title">' + U.icon('box') + '<span>1. รายการหิน</span></div><div class="mt-2" id="ix-cart"></div></div>' +
+      deliveryCard +
+
+      '<div class="wp-card wp-card-pad"><div class="wp-card-title">' + U.icon('user') + '<span>2. ข้อมูลผู้สั่งซื้อ</span></div>' +
+      '<div class="mt-3 grid sm:grid-cols-2 gap-x-4">' +
+      field('ชื่อ-นามสกุล ผู้สั่งซื้อ', 'customer_name', { req: true, ph: 'เช่น สมชาย ใจดี', attrs: ' autocomplete="name" maxlength="120"' }) +
+      field('เบอร์โทรศัพท์', 'phone', { req: true, type: 'tel', ph: '08x-xxx-xxxx', attrs: ' autocomplete="tel" inputmode="tel" maxlength="20"' }) +
+      '</div>' +
+      '<label class="flex items-center gap-2 cursor-pointer select-none"><input type="checkbox" data-f="want_tax"' + (form.want_tax ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:#0B234A">' +
+      '<span class="font-medium">ต้องการใบกำกับภาษีในนามบริษัท</span></label>' +
+      '<div id="ix-tax" class="mt-3 grid sm:grid-cols-2 gap-x-4" hidden>' +
+      field('ชื่อบริษัท / ห้างร้าน', 'company_name', { ph: 'เช่น บริษัท ตัวอย่าง จำกัด', cls: 'sm:col-span-2', attrs: ' autocomplete="organization" maxlength="160"' }) +
+      field('เลขประจำตัวผู้เสียภาษี (13 หลัก)', 'tax_id', { req: true, ph: '0000000000000', attrs: ' inputmode="numeric" maxlength="17"' }) +
+      field('สำนักงานใหญ่ / สาขาที่', 'tax_branch', { ph: 'สำนักงานใหญ่', attrs: ' maxlength="60"' }) +
+      field('ที่อยู่สำหรับออกใบกำกับภาษี', 'billing_address', { type: 'textarea', req: true, cls: 'sm:col-span-2', attrs: ' maxlength="400"' }) +
+      '</div></div>' +
+
+      '<div class="wp-card wp-card-pad"><div class="wp-card-title">' + U.icon('clock') + '<span>3. ' + (deliveryEnabled() ? 'รถและวันนัดหมาย' : 'รถที่เข้ารับและวันนัดรับหิน') + '</span></div>' +
+      '<div class="mt-3" id="ix-truck"><div id="ix-truck-chips"></div>' +
+      '<div class="grid sm:grid-cols-3 gap-x-4">' +
+      field('ทะเบียนรถที่เข้ารับหิน', 'truck_plate', { req: true, ph: 'เช่น 70-1234 กทม', attrs: ' maxlength="30"' }) +
+      field('ชื่อคนขับรถ', 'driver_name', { ph: 'ไม่บังคับ', attrs: ' maxlength="80"' }) +
+      field('เบอร์โทรคนขับ', 'driver_phone', { type: 'tel', ph: 'ไม่บังคับ', attrs: ' inputmode="tel" maxlength="20"' }) +
+      '</div></div>' +
+      '<div class="grid sm:grid-cols-2 gap-x-4">' +
+      field('วันที่นัด', 'scheduled_date', { req: true, type: 'date', help: dateHelp(), helpId: 'ix-date-help', attrs: ' min="' + esc(todayStr()) + '" max="' + esc(maxDateStr()) + '"' }) +
+      '<div class="wp-field"><label class="wp-label" for="f-scheduled_time_slot">ช่วงเวลา <span class="req">*</span></label>' +
+      '<select class="wp-select" id="f-scheduled_time_slot" data-f="scheduled_time_slot"><option value="">— เลือกช่วงเวลา —</option>' + slots.map(function (s) {
+        return '<option value="' + esc(s) + '"' + (form.scheduled_time_slot === s ? ' selected' : '') + '>' + esc(s) + ' น.</option>';
+      }).join('') + '</select></div></div>' +
+      field('หมายเหตุถึงแอดมิน', 'customer_note', { type: 'textarea', ph: 'ไม่บังคับ เช่น ขอรับช่วงเช้า', attrs: ' maxlength="500"' }) +
+      '</div>' +
+
+      '</div>' +
+      '<aside class="lg:sticky" style="top:5.5rem"><div class="wp-card wp-card-pad" id="ix-summary"></div></aside>' +
+      '</form>';
+    renderCartBox();
+    renderTruckChips();
+    renderSummary();
+    syncOrderSections();
+    if (isDelivery()) quoteFee();
+  }
+
+  function validateOrder() {
+    if (!cart.length) return ['กรุณาเลือกหินอย่างน้อย 1 รายการ', ''];
+    for (var i = 0; i < cart.length; i++) {
+      var p = prodById[cart[i].product_id], q = U.num(cart[i].quantity);
+      if (!p) return ['มีสินค้าที่ไม่พร้อมขาย กรุณารีเฟรชหน้า', ''];
+      if (!(q > 0) || q > 100000) return ['ปริมาณของ ' + p.name + ' ไม่ถูกต้อง', ''];
+      if (q < p.min_order) return [p.name + ' สั่งขั้นต่ำ ' + U.qty(p.min_order) + ' ' + p.unit, ''];
+    }
+    if (!String(form.customer_name).trim()) return ['กรุณากรอกชื่อผู้สั่งซื้อ', 'customer_name'];
+    if (!validPhone(form.phone)) return ['กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง', 'phone'];
+    if (form.want_tax) {
+      if (digits(form.tax_id).length !== 13) return ['เลขประจำตัวผู้เสียภาษีต้องมี 13 หลัก', 'tax_id'];
+      if (!String(form.billing_address).trim()) return ['กรุณากรอกที่อยู่สำหรับออกใบกำกับภาษี', 'billing_address'];
+    }
+    if (isDelivery()) {
+      if (!String(form.delivery_address).trim()) return ['กรุณากรอกที่อยู่หน้างานสำหรับจัดส่ง', 'delivery_address'];
+      if (form.delivery_lat_lng && !/^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$/.test(form.delivery_lat_lng)) return ['รูปแบบพิกัดไม่ถูกต้อง (ละติจูด,ลองจิจูด)', 'delivery_lat_lng'];
+    } else {
+      if (!String(form.truck_plate).trim()) return ['กรุณากรอกทะเบียนรถที่จะเข้ารับหิน', 'truck_plate'];
+      if (String(form.driver_phone).trim() && !validPhone(form.driver_phone)) return ['เบอร์โทรคนขับไม่ถูกต้อง', 'driver_phone'];
+    }
+    var d = String(form.scheduled_date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return ['กรุณาเลือกวันที่นัด', 'scheduled_date'];
+    if (d < todayStr()) return ['วันที่นัดต้องไม่ใช่วันที่ผ่านมาแล้ว', 'scheduled_date'];
+    if (d > maxDateStr()) return ['สั่งล่วงหน้าได้ไม่เกินวันที่ ' + U.thaiDate(maxDateStr()), 'scheduled_date'];
+    if (!form.scheduled_time_slot) return ['กรุณาเลือกช่วงเวลานัด', 'scheduled_time_slot'];
+    return null;
+  }
+
+  function submitOrder() {
+    var err = validateOrder();
+    if (err) {
+      U.toast(err[0], 'error');
+      var f = err[1] && byId('f-' + err[1]);
+      if (f) { f.focus(); if (f.scrollIntoView) f.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      return;
+    }
+    var t = totals();
+    var delivery = isDelivery();
+    var itemsTxt = cart.map(function (it) { var p = prodById[it.product_id]; return '• ' + p.name + ' ' + U.qty(it.quantity) + ' ' + p.unit; }).join('\n');
+    var msg = itemsTxt + '\n\n' + (delivery ? 'จัดส่งถึงหน้างาน' : 'ทะเบียนรถ: ' + String(form.truck_plate).trim()) +
+      '\nนัด: วัน' + U.thaiDayName(form.scheduled_date) + 'ที่ ' + U.thaiDate(form.scheduled_date) + ' เวลา ' + form.scheduled_time_slot + ' น.' +
+      '\nยอดรวมโดยประมาณ: ' + U.money(t.total) + ' บาท';
+    U.confirm({ title: 'ยืนยันสั่งซื้อ', message: msg, okText: 'ยืนยันสั่งซื้อ' }).then(function (yes) {
+      if (!yes) return;
+      var payload = {
+        customer_name: String(form.customer_name).trim(),
+        phone: String(form.phone).trim(),
+        company_name: form.want_tax ? String(form.company_name).trim() : ((member && member.company_name) || ''),
+        tax_id: form.want_tax ? digits(form.tax_id) : '',
+        tax_branch: form.want_tax ? String(form.tax_branch).trim() : '',
+        billing_address: form.want_tax ? String(form.billing_address).trim() : '',
+        items: cart.map(function (it) { return { product_id: it.product_id, quantity: U.num(it.quantity) }; }),
+        truck_plate: delivery ? '' : String(form.truck_plate).trim(),
+        driver_name: delivery ? '' : String(form.driver_name).trim(),
+        driver_phone: delivery ? '' : String(form.driver_phone).trim(),
+        scheduled_date: form.scheduled_date,
+        scheduled_time_slot: form.scheduled_time_slot,
+        customer_note: String(form.customer_note).trim(),
+        delivery_type: delivery ? 'STORE_DELIVERY' : 'SELF_PICKUP',
+        delivery_address: delivery ? String(form.delivery_address).trim() : '',
+        delivery_lat_lng: delivery ? String(form.delivery_lat_lng).replace(/\s/g, '') : ''
+      };
+      if (!member && window.WPLiff && WPLiff.idToken()) payload.line_id_token = WPLiff.idToken();
+      var btn = app.querySelector('[data-submit]');
+      U.busy(btn, WPAPI.call('public.submitOrder', payload)).then(function (res) {
+        saveRecent(res.tracking_code);
+        st.done = res;
+        st.history = null;
+        cart = [];
+        saveCart();
+        form.customer_note = '';
+        form.scheduled_time_slot = '';
+        render();
+        window.scrollTo(0, 0);
+      }).catch(fail);
+    });
+  }
+
+  function renderDone(v) {
+    var r = st.done;
+    var code = String(r.tracking_code || '');
+    v.innerHTML = '<div class="max-w-xl mx-auto"><div class="wp-card wp-card-pad text-center" style="border-top:5px solid #EAB338">' +
+      '<div class="mx-auto flex items-center justify-center rounded-full" style="width:68px;height:68px;background:#F0FDF4;color:#15803D">' + U.icon('check', 'w-9 h-9') + '</div>' +
+      '<h1 class="font-display font-semibold text-xl text-[#0B234A] mt-3">ส่งคำสั่งซื้อเรียบร้อยแล้ว</h1>' +
+      '<p class="wp-muted mt-1 mb-3">รหัสติดตามออเดอร์ของคุณ</p>' +
+      '<div class="ix-code num">' + esc(code) + '</div>' +
+      '<div class="mt-3">ยอดรวมโดยประมาณ <b class="num">' + U.money(r.total_amount) + '</b> บาท</div>' +
+      '<div class="wp-alert wp-alert-info mt-4 text-left"><b>ขั้นตอนต่อไป</b><ol class="list-decimal pl-5 mt-1 mb-0">' +
+      '<li>รอแอดมินตรวจสอบและยืนยันยอดชำระ</li><li>โอนเงินแล้วแนบสลิปในหน้าติดตามออเดอร์</li>' +
+      '<li>รับใบเสร็จ + ใบสั่งของ แล้วแชร์ลิงก์บัตรคิวให้คนขับรถ</li></ol></div>' +
+      '<div class="wp-alert ' + (r.line_notified ? 'wp-alert-ok' : 'wp-alert-warn') + ' mt-3 text-left">' +
+      (r.line_notified ? 'ระบบส่งลิงก์ติดตามเข้า LINE ของคุณแล้ว และจะแจ้งเตือนความคืบหน้าให้อัตโนมัติ'
+        : 'กรุณาบันทึกรหัสนี้ไว้ — เปิดหน้าติดตามแล้วกดผูก LINE เพื่อรับแจ้งเตือนอัตโนมัติได้') + '</div>' +
+      '<div class="mt-5 flex flex-col gap-2">' +
+      '<a class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block" href="' + esc(trackHref(code)) + '">' + U.icon('search') + 'ติดตามสถานะ / แนบสลิป</a>' +
+      '<button type="button" class="wp-btn wp-btn-outline wp-btn-block" data-act="copy-link" data-code="' + esc(code) + '">' + U.icon('copy') + 'คัดลอกลิงก์ติดตาม</button>' +
+      '<button type="button" class="wp-btn wp-btn-ghost wp-btn-block" data-act="new-order">' + U.icon('plus') + 'สั่งซื้อรายการใหม่</button>' +
+      '</div></div>' +
+      (member ? '' : '<div class="wp-card wp-card-pad mt-4 flex flex-wrap items-center gap-3"><div class="flex-1" style="min-width:200px"><b class="font-display font-medium text-[#0B234A]">สมัครสมาชิกไว้สั่งครั้งหน้าไวขึ้น</b>' +
+        '<div class="wp-muted text-sm">บันทึกข้อมูลและทะเบียนรถประจำ ดูประวัติและเอกสารย้อนหลังได้ทุกเมื่อ</div></div>' +
+        '<button type="button" class="wp-btn wp-btn-primary" data-act="to-register">สมัครสมาชิก</button></div>') +
+      '</div>';
+  }
+
+  /* ================================================================== ติดตาม */
+  function renderTrack(v) {
+    var recents = recentCodes();
+    v.innerHTML = '<div class="max-w-xl mx-auto">' +
+      '<h1 class="wp-section-title mb-4"><span class="wp-gold-bar"></span>ติดตามสถานะออเดอร์</h1>' +
+      '<form class="wp-card wp-card-pad" data-form="track" novalidate>' +
+      '<label class="wp-label" for="ix-code">รหัสออเดอร์</label>' +
+      '<div class="flex flex-col sm:flex-row gap-2">' +
+      '<input class="wp-input num" id="ix-code" name="code" placeholder="WP-000000-XXXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="24" style="text-transform:uppercase;font-family:Prompt,sans-serif;font-weight:500;letter-spacing:.03em">' +
+      '<button class="wp-btn wp-btn-gold">' + U.icon('search') + 'ติดตาม</button></div>' +
+      '<div class="wp-help">รหัสขึ้นต้นด้วย WP- ได้รับหลังกดยืนยันสั่งซื้อ หรือดูจากข้อความ LINE ที่ระบบส่งให้</div></form>' +
+      '<div class="wp-card wp-card-pad mt-4"><div class="flex items-center justify-between gap-2"><div class="wp-card-title">' + U.icon('clock') + '<span>ออเดอร์ล่าสุดในเครื่องนี้</span></div>' +
+      (recents.length ? '<button type="button" class="wp-btn wp-btn-ghost wp-btn-sm" data-act="recent-clear">ล้างรายการ</button>' : '') + '</div>' +
+      (recents.length ? '<div class="mt-2 flex flex-col divide-y divide-slate-200">' + recents.map(function (c) {
+        return '<a class="py-3 flex items-center justify-between gap-3 text-[#0B234A]" href="' + esc(trackHref(c)) + '">' +
+          '<span class="font-display font-medium num">' + esc(c) + '</span><span class="inline-flex items-center gap-1 text-sm">ดูสถานะ ' + U.icon('chevron') + '</span></a>';
+      }).join('') + '</div>' : U.empty('📦', 'ยังไม่มีออเดอร์ในเครื่องนี้', 'เมื่อสั่งซื้อแล้ว รหัสออเดอร์จะแสดงที่นี่')) +
+      '</div>' +
+      (member ? '<a class="wp-btn wp-btn-outline wp-btn-block mt-4" href="#history">' + U.icon('list') + 'ดูประวัติสั่งซื้อทั้งหมดของฉัน</a>' : '') +
+      '</div>';
+  }
+
+  /* ================================================================== ประวัติ & เอกสาร */
+  function loginPrompt(text) {
+    return '<div class="wp-card wp-card-pad text-center max-w-xl mx-auto">' +
+      '<div class="mx-auto flex items-center justify-center rounded-full" style="width:60px;height:60px;background:#EEF3FA;color:#0B234A">' + U.icon('user', 'w-8 h-8') + '</div>' +
+      '<p class="mt-3 mb-4">' + esc(text) + '</p>' +
+      '<button type="button" class="wp-btn wp-btn-gold" data-act="to-login">เข้าสู่ระบบ / สมัครสมาชิก</button></div>';
+  }
+
+  function historyCard(o) {
+    var code = esc(o.tracking_code);
+    return '<article class="wp-card wp-card-pad flex flex-col gap-2">' +
+      '<div class="flex items-start justify-between gap-2"><div><div class="font-display font-semibold text-[#0B234A] num">' + code + '</div>' +
+      '<div class="wp-muted text-sm">สั่งเมื่อ ' + esc(U.thaiDate(o.created_at, true)) + '</div></div>' + U.statusBadge(o.order_status) + '</div>' +
+      '<div>' + esc(o.items_text || '-') + '</div>' +
+      '<div class="flex flex-wrap gap-x-4 gap-y-1 text-sm wp-muted">' +
+      (o.scheduled_date ? '<span class="inline-flex items-center gap-1">' + U.icon('clock') + 'นัด ' + esc(U.thaiDate(o.scheduled_date)) + (o.scheduled_time_slot ? ' ' + esc(o.scheduled_time_slot) + ' น.' : '') + '</span>' : '') +
+      (o.truck_plate ? '<span class="inline-flex items-center gap-1">' + U.icon('truck') + esc(o.truck_plate) + '</span>' : '') + '</div>' +
+      '<div class="font-semibold">ยอดชำระ <span class="num text-[#0B234A]">' + U.money(o.total_amount) + '</span> บาท</div>' +
+      (o.documents && o.documents.length ? '<div class="flex flex-wrap gap-2">' + U.docButtons(o.documents) + '</div>' : '') +
+      '<div class="flex flex-wrap gap-2 pt-1 mt-auto">' +
+      '<a class="wp-btn wp-btn-primary wp-btn-sm" href="' + esc(trackHref(o.tracking_code)) + '">' + U.icon('search') + 'ดูสถานะ</a>' +
+      (o.driver_link ? '<button type="button" class="wp-btn wp-btn-line wp-btn-sm" data-act="share" data-code="' + code + '">' + U.icon('share') + 'แชร์ลิงก์ให้คนขับรถ</button>' : '') +
+      '<button type="button" class="wp-btn wp-btn-outline wp-btn-sm" data-act="reorder" data-code="' + code + '">' + U.icon('refresh') + 'สั่งซ้ำ</button>' +
+      '</div></article>';
+  }
+
+  function drawHistory() {
+    var box = byId('ix-hist');
+    if (!box) return;
+    var rows = st.history || [];
+    box.innerHTML = rows.length ? '<div class="grid md:grid-cols-2 gap-4">' + rows.map(historyCard).join('') + '</div>'
+      : '<div class="wp-card">' + U.empty('🧾', 'ยังไม่มีประวัติสั่งซื้อ', 'เมื่อสั่งซื้อในขณะเข้าสู่ระบบ ออเดอร์และเอกสารจะแสดงที่นี่') +
+        '<div class="text-center pb-6"><a class="wp-btn wp-btn-gold" href="#order">สั่งซื้อหิน</a></div></div>';
+  }
+
+  function loadHistory() {
+    var box = byId('ix-hist');
+    if (box) {
+      box.innerHTML = '<div class="grid md:grid-cols-2 gap-4">' + [1, 2, 3, 4].map(function () {
+        return '<div class="wp-card wp-card-pad"><div class="wp-skeleton" style="height:22px;width:55%"></div><div class="wp-skeleton mt-3" style="height:16px"></div><div class="wp-skeleton mt-2" style="height:16px;width:70%"></div><div class="wp-skeleton mt-4" style="height:36px;width:45%"></div></div>';
+      }).join('') + '</div>';
+    }
+    WPAPI.call('member.listOrders', {}).then(function (rows) {
+      st.history = rows || [];
+      if (st.route === 'history') drawHistory();
+    }, function (e) {
+      fail(e);
+      var b = byId('ix-hist');
+      if (b && member) b.innerHTML = '<div class="wp-card">' + U.empty('⚠️', 'โหลดประวัติไม่สำเร็จ', '') + '<div class="text-center pb-6"><button type="button" class="wp-btn wp-btn-outline" data-act="hist-refresh">ลองใหม่</button></div></div>';
+    });
+  }
+
+  function renderHistory(v) {
+    var head = '<h1 class="wp-section-title"><span class="wp-gold-bar"></span>ประวัติสั่งซื้อ & เอกสาร</h1>';
+    if (!member) {
+      v.innerHTML = '<div class="mb-4">' + head + '</div>' + loginPrompt('เข้าสู่ระบบสมาชิกเพื่อดูประวัติสั่งซื้อ ดาวน์โหลดใบเสร็จและใบสั่งของ และแชร์ลิงก์บัตรคิวให้คนขับรถ');
+      return;
+    }
+    v.innerHTML = '<div class="flex items-center justify-between gap-3 mb-4">' + head +
+      '<button type="button" class="wp-btn wp-btn-outline wp-btn-sm" data-act="hist-refresh">' + U.icon('refresh') + 'รีเฟรช</button></div><div id="ix-hist"></div>';
+    if (st.history) drawHistory(); else loadHistory();
+  }
+
+  function findHistory(code) {
+    var rows = st.history || [];
+    for (var i = 0; i < rows.length; i++) if (rows[i].tracking_code === code) return rows[i];
+    return null;
+  }
+
+  function reorder(code) {
+    var o = findHistory(code);
+    if (!o) return;
+    var dropped = 0;
+    cart = [];
+    (o.items || []).forEach(function (it) {
+      var p = prodById[it.product_id];
+      if (!p || !p.has_price || (cartQuarry() && cartQuarry() !== p.quarry_id)) { dropped++; return; }
+      cart.push({ product_id: p.product_id, quantity: Math.max(U.num(it.quantity), p.min_order) });
+    });
+    cleanCart();
+    saveCart();
+    st.done = null;
+    if (!cart.length) { U.toast('สินค้าในออเดอร์นี้ไม่พร้อมขายแล้ว', 'error'); return; }
+    U.toast(dropped ? 'เพิ่มรายการแล้ว (บางรายการไม่พร้อมขาย)' : 'เพิ่มรายการเดิมลงตะกร้าแล้ว', 'ok');
+    go('order');
+  }
+
+  /* ================================================================== สมาชิก / โปรไฟล์ */
+  function renderAuth(v) {
+    var liffBtn = (window.WPLiff && WPLiff.state.available && !WPLiff.state.loggedIn)
+      ? '<button type="button" class="wp-btn wp-btn-line wp-btn-block wp-btn-lg" data-act="line-login">' + U.icon('line') + 'เข้าสู่ระบบด้วย LINE</button>' +
+        '<div class="flex items-center gap-3 my-4 wp-muted text-sm"><span class="flex-1 border-t border-slate-200"></span>หรือใช้เบอร์โทรศัพท์<span class="flex-1 border-t border-slate-200"></span></div>' : '';
+    var demo = WPAPI.isDemo ? '<div class="wp-alert wp-alert-warn mb-4">โหมดเดโม — ทดลองเข้าสู่ระบบด้วยเบอร์ <b>0812345678</b> รหัสผ่าน <b>123456</b></div>' : '';
+    var isLogin = st.authTab !== 'register';
+    var formHtml = isLogin
+      ? '<form data-form="login" novalidate>' +
+        '<div class="wp-field"><label class="wp-label" for="ix-l-phone">เบอร์โทรศัพท์</label><input class="wp-input" id="ix-l-phone" name="phone" type="tel" inputmode="tel" autocomplete="username" placeholder="08x-xxx-xxxx" maxlength="20"' + (WPAPI.isDemo ? ' value="0812345678"' : '') + '></div>' +
+        '<div class="wp-field"><label class="wp-label" for="ix-l-pass">รหัสผ่าน / PIN</label><input class="wp-input" id="ix-l-pass" name="password" type="password" autocomplete="current-password" maxlength="100"' + (WPAPI.isDemo ? ' value="123456"' : '') + '></div>' +
+        '<button class="wp-btn wp-btn-gold wp-btn-block wp-btn-lg">เข้าสู่ระบบ</button>' +
+        '<p class="wp-muted text-sm text-center mt-3 mb-0">ลืมรหัสผ่าน? กรุณาติดต่อแอดมินเพื่อยืนยันตัวตน</p></form>'
+      : '<form data-form="register" novalidate>' +
+        '<div class="wp-field"><label class="wp-label" for="ix-r-name">ชื่อ-นามสกุล <span class="req">*</span></label><input class="wp-input" id="ix-r-name" name="full_name" autocomplete="name" maxlength="120"></div>' +
+        '<div class="wp-field"><label class="wp-label" for="ix-r-phone">เบอร์โทรศัพท์ <span class="req">*</span></label><input class="wp-input" id="ix-r-phone" name="phone" type="tel" inputmode="tel" autocomplete="username" placeholder="08x-xxx-xxxx" maxlength="20"></div>' +
+        '<div class="wp-field"><label class="wp-label" for="ix-r-pass">ตั้งรหัสผ่าน / PIN <span class="req">*</span></label><input class="wp-input" id="ix-r-pass" name="password" type="password" autocomplete="new-password" maxlength="100"><div class="wp-help">อย่างน้อย 6 ตัว</div></div>' +
+        '<div class="wp-field"><label class="wp-label" for="ix-r-company">ชื่อบริษัท / หน้างาน</label><input class="wp-input" id="ix-r-company" name="company_name" autocomplete="organization" placeholder="ไม่บังคับ" maxlength="160"></div>' +
+        '<div class="wp-field" id="ix-proof" hidden><div class="wp-alert wp-alert-warn mb-2">เบอร์นี้เคยมีประวัติสั่งซื้อ กรุณากรอกรหัสออเดอร์เดิมเพื่อยืนยันว่าเป็นเจ้าของเบอร์</div>' +
+        '<label class="wp-label" for="ix-r-proof">รหัสออเดอร์เดิม (WP-...) <span class="req">*</span></label>' +
+        '<input class="wp-input num" id="ix-r-proof" name="proof_tracking_code" placeholder="WP-000000-XXXXX" autocapitalize="characters" autocomplete="off" maxlength="24" style="text-transform:uppercase"></div>' +
+        '<button class="wp-btn wp-btn-gold wp-btn-block wp-btn-lg">สมัครสมาชิก</button></form>';
+    var perks = [['refresh', 'สั่งซ้ำได้ไว', 'ระบบเติมชื่อ เบอร์โทร และข้อมูลใบกำกับภาษีให้อัตโนมัติ'], ['truck', 'ทะเบียนรถประจำ', 'บันทึกทะเบียนรถและเบอร์คนขับไว้เลือกใช้ในคลิกเดียว'],
+      ['folder', 'คลังเอกสารส่วนตัว', 'ดูประวัติและดาวน์โหลดใบเสร็จ ใบสั่งของ ย้อนหลังได้ทุกเมื่อ']];
+    v.innerHTML = '<div class="grid md:grid-cols-5 gap-5 items-start max-w-4xl mx-auto">' +
+      '<div class="md:col-span-3 wp-card wp-card-pad" style="border-top:5px solid #EAB338">' +
+      '<h1 class="font-display font-semibold text-xl text-[#0B234A] mb-3">สมาชิก W PAT</h1>' + demo + liffBtn +
+      '<div class="wp-tabs mb-4" role="tablist">' +
+      '<button type="button" role="tab" aria-selected="' + isLogin + '" class="wp-tab' + (isLogin ? ' active' : '') + '" data-act="auth-tab" data-tab="login">เข้าสู่ระบบ</button>' +
+      '<button type="button" role="tab" aria-selected="' + !isLogin + '" class="wp-tab' + (!isLogin ? ' active' : '') + '" data-act="auth-tab" data-tab="register">สมัครสมาชิก</button></div>' +
+      formHtml + '</div>' +
+      '<div class="md:col-span-2 flex flex-col gap-3">' + perks.map(function (p) {
+        return '<div class="wp-card wp-card-pad flex gap-3 items-start"><div class="ix-how-ico" style="width:44px;height:44px">' + U.icon(p[0]) + '</div>' +
+          '<div><b class="font-display font-medium text-[#0B234A]">' + p[1] + '</b><div class="wp-muted text-sm">' + p[2] + '</div></div></div>';
+      }).join('') +
+      '<p class="wp-muted text-sm m-0 px-1">ไม่สมัครสมาชิกก็สั่งซื้อและติดตามออเดอร์ได้ตามปกติ</p></div></div>';
+  }
+
+  function renderTrucksEdit() {
+    var box = byId('ix-trucks-edit');
+    if (!box) return;
+    var rows = st.trucks || [];
+    function inp(i, k, ph, val, extra) {
+      return '<input class="wp-input" data-truck="' + k + '" data-i="' + i + '" placeholder="' + ph + '" value="' + esc(val || '') + '" aria-label="' + ph + '"' + (extra || '') + '>';
+    }
+    box.innerHTML = (rows.length ? '<div class="flex flex-col gap-3">' + rows.map(function (t, i) {
+      return '<div class="grid grid-cols-1 sm:grid-cols-[1fr_1fr_1fr_auto] gap-2 items-center p-3 rounded-xl bg-slate-50 border border-slate-200">' +
+        inp(i, 'plate', 'ทะเบียนรถ', t.plate, ' maxlength="30"') + inp(i, 'driver_name', 'ชื่อคนขับ', t.driver_name, ' maxlength="80"') +
+        inp(i, 'driver_phone', 'เบอร์โทรคนขับ', t.driver_phone, ' inputmode="tel" maxlength="20"') +
+        '<button type="button" class="wp-btn wp-btn-danger wp-btn-sm" data-act="truck-rm" data-i="' + i + '" aria-label="ลบทะเบียนรถแถวที่ ' + (i + 1) + '">' + U.icon('trash') + '<span class="sm:hidden">ลบ</span></button></div>';
+    }).join('') + '</div>' : '<div class="wp-muted text-sm">ยังไม่มีทะเบียนรถประจำ</div>') +
+      (rows.length < 20 ? '<button type="button" class="wp-btn wp-btn-outline wp-btn-sm mt-3" data-act="truck-add">' + U.icon('plus') + 'เพิ่มทะเบียนรถ</button>' : '');
+  }
+
+  function renderPoints() {
+    var box = byId('ix-points');
+    if (!box) return;
+    var p = st.points;
+    if (!p) { box.innerHTML = '<div class="wp-skeleton" style="height:64px"></div>'; return; }
+    box.innerHTML = '<div class="flex items-center justify-between gap-3"><div><div class="wp-muted text-sm">คะแนนสะสม</div>' +
+      '<div class="font-display font-semibold text-3xl text-[#0B234A] num">' + U.qty(p.points_balance) + ' <span class="text-base font-normal">คะแนน</span></div></div>' +
+      '<span class="wp-badge wp-badge-gold">' + U.icon('star') + esc(p.tier || 'STANDARD') + '</span></div>' +
+      '<div class="wp-help">ทุก ' + U.qty(p.baht_per_point) + ' บาท รับ 1 คะแนน (สะสมเมื่อรับหินเสร็จสิ้น)</div>' +
+      (p.ledger && p.ledger.length ? '<div class="mt-3 flex flex-col divide-y divide-slate-200 text-sm">' + p.ledger.slice(0, 8).map(function (l) {
+        return '<div class="py-2 flex justify-between gap-3"><span>' + esc(l.reason) + '<br><span class="wp-muted">' + esc(U.thaiDate(l.created_at, true)) + '</span></span>' +
+          '<b class="num" style="color:' + (U.num(l.points_change) >= 0 ? '#15803D' : '#DC2626') + '">' + (U.num(l.points_change) >= 0 ? '+' : '') + U.qty(l.points_change) + '</b></div>';
+      }).join('') + '</div>' : '');
+  }
+
+  function renderMember(v) {
+    var m = member;
+    if (!st.trucks) st.trucks = (m.saved_trucks || []).map(function (t) { return { plate: t.plate || '', driver_name: t.driver_name || '', driver_phone: t.driver_phone || '' }; });
+    var seg = { NEW: ['ลูกค้าใหม่', 'green'], RETURNING: ['ลูกค้าประจำ', 'gold'], VIP: ['👑 VIP', 'purple'] }[m.customer_segment] || ['สมาชิก', 'navy'];
+    var loyalty = !!(boot.flags && boot.flags.loyalty_points);
+    function pf(label, name, val, o) {
+      o = o || {};
+      var id = 'ix-p-' + name;
+      return '<div class="wp-field' + (o.cls ? ' ' + o.cls : '') + '"><label class="wp-label" for="' + id + '">' + label + (o.req ? ' <span class="req">*</span>' : '') + '</label>' +
+        (o.area ? '<textarea class="wp-textarea" id="' + id + '" name="' + name + '" maxlength="400">' + esc(val || '') + '</textarea>'
+          : '<input class="wp-input" id="' + id + '" name="' + name + '" value="' + esc(val || '') + '"' + (o.attrs || '') + '>') + '</div>';
+    }
+    v.innerHTML = '<div class="max-w-4xl mx-auto flex flex-col gap-5">' +
+      '<div class="wp-card wp-card-pad flex flex-wrap items-center gap-4" style="border-top:5px solid #EAB338">' +
+      '<div class="flex items-center justify-center rounded-full" style="width:60px;height:60px;background:#0B234A;color:#EAB338;flex:none">' + U.icon('user', 'w-8 h-8') + '</div>' +
+      '<div class="flex-1" style="min-width:180px"><h1 class="font-display font-semibold text-xl text-[#0B234A]">' + esc(m.full_name || 'สมาชิก') + '</h1>' +
+      '<div class="wp-muted">' + esc(m.phone || 'ยังไม่ได้ระบุเบอร์โทร') + (m.company_name ? ' • ' + esc(m.company_name) : '') + '</div>' +
+      '<div class="mt-2 flex flex-wrap gap-2"><span class="wp-badge wp-badge-' + seg[1] + '">' + seg[0] + '</span>' +
+      '<span class="wp-badge wp-badge-slate">สั่งสำเร็จ ' + U.qty(m.total_orders_count) + ' ครั้ง</span>' +
+      (m.line_linked ? '<span class="wp-badge wp-badge-green">ผูก LINE แล้ว</span>' : '') + '</div></div>' +
+      '<div class="flex flex-wrap gap-2"><a class="wp-btn wp-btn-primary wp-btn-sm" href="#history">' + U.icon('list') + 'ประวัติ & เอกสาร</a>' +
+      '<button type="button" class="wp-btn wp-btn-outline wp-btn-sm" data-act="logout">' + U.icon('logout') + 'ออกจากระบบ</button></div></div>' +
+
+      (loyalty ? '<div class="wp-card wp-card-pad"><div class="wp-card-title mb-2">' + U.icon('star') + '<span>คะแนนสะสม</span></div><div id="ix-points"></div></div>' : '') +
+
+      '<form class="wp-card wp-card-pad" data-form="profile" novalidate>' +
+      '<div class="wp-card-title mb-3">' + U.icon('edit') + '<span>ข้อมูลของฉัน</span></div>' +
+      '<div class="grid sm:grid-cols-2 gap-x-4">' +
+      pf('ชื่อ-นามสกุล', 'full_name', m.full_name, { req: true, attrs: ' autocomplete="name" maxlength="120"' }) +
+      pf('เบอร์โทรศัพท์', 'phone', m.phone, { req: true, attrs: ' type="tel" inputmode="tel" autocomplete="tel" maxlength="20"' }) +
+      pf('ชื่อบริษัท / หน้างาน', 'company_name', m.company_name, { attrs: ' autocomplete="organization" maxlength="160"' }) +
+      pf('เลขประจำตัวผู้เสียภาษี (13 หลัก)', 'tax_id', m.tax_id, { attrs: ' inputmode="numeric" maxlength="17"' }) +
+      pf('สำนักงานใหญ่ / สาขาที่', 'tax_branch', m.tax_branch || 'สำนักงานใหญ่', { attrs: ' maxlength="60"' }) +
+      '<div class="hidden sm:block"></div>' +
+      pf('ที่อยู่ออกใบกำกับภาษี', 'billing_address', m.billing_address, { area: true }) +
+      pf('ที่อยู่หน้างานจัดส่งประจำ', 'default_delivery_address', m.default_delivery_address, { area: true }) +
+      '</div>' +
+      '<div class="wp-card-title mt-2 mb-2">' + U.icon('truck') + '<span>ทะเบียนรถบรรทุก & คนขับประจำ</span></div>' +
+      '<div id="ix-trucks-edit"></div>' +
+      '<div class="mt-4 flex justify-end"><button class="wp-btn wp-btn-gold">' + U.icon('check') + 'บันทึกข้อมูล</button></div></form>' +
+
+      '<form class="wp-card wp-card-pad" data-form="password" novalidate>' +
+      '<div class="wp-card-title mb-3">' + U.icon('settings') + '<span>' + (m.has_password ? 'เปลี่ยนรหัสผ่าน' : 'ตั้งรหัสผ่านสำหรับเข้าผ่านเว็บ') + '</span></div>' +
+      (m.has_password ? '' : '<div class="wp-alert wp-alert-info mb-3">บัญชีนี้เข้าสู่ระบบด้วย LINE — ตั้งรหัสผ่านไว้เพื่อเข้าใช้งานผ่านเว็บเบราว์เซอร์ด้วยเบอร์โทรได้</div>') +
+      '<div class="grid sm:grid-cols-3 gap-x-4">' +
+      (m.has_password ? '<div class="wp-field"><label class="wp-label" for="ix-pw-old">รหัสผ่านเดิม</label><input class="wp-input" id="ix-pw-old" name="old_password" type="password" autocomplete="current-password" maxlength="100"></div>' : '') +
+      '<div class="wp-field"><label class="wp-label" for="ix-pw-new">รหัสผ่านใหม่</label><input class="wp-input" id="ix-pw-new" name="new_password" type="password" autocomplete="new-password" maxlength="100"><div class="wp-help">อย่างน้อย 6 ตัว</div></div>' +
+      '<div class="wp-field"><label class="wp-label" for="ix-pw-new2">ยืนยันรหัสผ่านใหม่</label><input class="wp-input" id="ix-pw-new2" name="confirm_password" type="password" autocomplete="new-password" maxlength="100"></div>' +
+      '</div><div class="flex justify-end"><button class="wp-btn wp-btn-primary">บันทึกรหัสผ่าน</button></div></form>' +
+      '</div>';
+    renderTrucksEdit();
+    if (loyalty) {
+      renderPoints();
+      if (!st.points) {
+        WPAPI.call('member.points', {}).then(function (p) { st.points = p; renderPoints(); }, function () {
+          var b = byId('ix-points');
+          if (b) b.innerHTML = '<div class="wp-muted text-sm">โหลดคะแนนไม่สำเร็จ</div>';
+        });
+      }
+    }
+  }
+
+  function renderProfile(v) {
+    if (member) renderMember(v); else renderAuth(v);
+  }
+
+  /* ---------------- หลังเข้าสู่ระบบ / ออกจากระบบ ---------------- */
+  function resetMemberState() {
+    st.history = null; st.points = null; st.trucks = null;
+  }
+
+  function afterAuth() {
+    U.loading(true, 'กำลังโหลดข้อมูลสมาชิก...');
+    return WPAPI.call('public.bootstrap', {}).then(setBoot, function () {
+      member = WPAuth.user();
+    }).then(function () {
+      U.loading(false);
+      resetMemberState();
+      initForm();
+      U.toast('ยินดีต้อนรับ ' + ((member && member.full_name) || ''), 'ok');
+      var next = st.afterLogin;
+      st.afterLogin = '';
+      if (next && next !== currentRoute()) go(next); else render();
+    });
+  }
+
+  function doLogout(btn) {
+    U.busy(btn, WPAuth.logout()).then(function () {
+      return WPAPI.call('public.bootstrap', {}, { noToken: true }).then(setBoot, function () { member = null; if (boot) boot.member = null; });
+    }).then(function () {
+      member = null;
+      resetMemberState();
+      initForm();
+      U.toast('ออกจากระบบแล้ว', 'ok');
+      render();
+    });
+  }
+
+  /* ================================================================== Events */
+  app.addEventListener('click', function (ev) {
+    var t = ev.target.closest ? ev.target.closest('[data-act]') : null;
+    if (!t || !app.contains(t)) return;
+    var act = t.getAttribute('data-act');
+    var id = t.getAttribute('data-id');
+    var it, p, i;
+    switch (act) {
+      case 'add':
+        if (addToCart(id)) { renderGrid(); }
+        break;
+      case 'cat':
+        st.cat = t.getAttribute('data-cat') || '';
+        renderCats(); renderGrid();
+        break;
+      case 'how':
+        st.how = Math.max(0, Math.min(HOW.length - 1, Number(t.getAttribute('data-i')) || 0));
+        renderHow();
+        break;
+      case 'qty-inc':
+      case 'qty-dec':
+        it = findCart(id); p = prodById[id];
+        if (!it || !p) break;
+        it.quantity = round2(Math.max(p.min_order, Math.min(100000, U.num(it.quantity) + (act === 'qty-inc' ? 1 : -1))));
+        saveCart(); renderCartBox(); renderSummary();
+        break;
+      case 'rm':
+        cart = cart.filter(function (x) { return x.product_id !== id; });
+        saveCart(); renderCartBox(); renderSummary();
+        if (isDelivery()) quoteFee();
+        break;
+      case 'add-select':
+        var sel = byId('ix-add-select');
+        if (sel && addToCart(sel.value)) { renderCartBox(); renderSummary(); if (isDelivery()) quoteFee(); }
+        break;
+      case 'truck-pick':
+        var tr = ((member && member.saved_trucks) || [])[Number(t.getAttribute('data-i'))];
+        if (!tr) break;
+        form.truck_plate = tr.plate || ''; form.driver_name = tr.driver_name || ''; form.driver_phone = tr.driver_phone || '';
+        ['truck_plate', 'driver_name', 'driver_phone'].forEach(function (k) { var e = byId('f-' + k); if (e) e.value = form[k]; });
+        renderTruckChips();
+        break;
+      case 'geo':
+        if (!navigator.geolocation) { U.toast('อุปกรณ์นี้ไม่รองรับการระบุตำแหน่ง', 'error'); break; }
+        t.disabled = true;
+        navigator.geolocation.getCurrentPosition(function (pos) {
+          t.disabled = false;
+          form.delivery_lat_lng = pos.coords.latitude.toFixed(6) + ',' + pos.coords.longitude.toFixed(6);
+          var e = byId('f-delivery_lat_lng');
+          if (e) e.value = form.delivery_lat_lng;
+          quoteFee();
+          U.toast('บันทึกตำแหน่งปัจจุบันแล้ว', 'ok');
+        }, function () {
+          t.disabled = false;
+          U.toast('อ่านตำแหน่งไม่ได้ กรุณาอนุญาตการเข้าถึงตำแหน่ง หรือกรอกพิกัดเอง', 'error');
+        }, { enableHighAccuracy: true, timeout: 12000 });
+        break;
+      case 'new-order':
+        st.done = null; render(); window.scrollTo(0, 0);
+        break;
+      case 'copy-link':
+        U.copy(absUrl(trackHref(t.getAttribute('data-code') || '')));
+        break;
+      case 'recent-clear':
+        try { localStorage.removeItem('wpat_recent_codes'); } catch (e) { /* ignore */ }
+        render();
+        break;
+      case 'hist-refresh':
+        st.history = null; render();
+        break;
+      case 'reorder':
+        reorder(t.getAttribute('data-code'));
+        break;
+      case 'share':
+        var o = findHistory(t.getAttribute('data-code'));
+        if (o && o.driver_link) {
+          var pr = U.shareLine(o.driver_link.share_text);
+          if (pr && pr.catch) pr.catch(function () { U.copy(o.driver_link.share_text); });
+        }
+        break;
+      case 'to-login':
+      case 'to-register':
+        st.authTab = act === 'to-register' ? 'register' : 'login';
+        st.afterLogin = act === 'to-login' ? st.route : '';
+        go('profile');
+        break;
+      case 'auth-tab':
+        st.authTab = t.getAttribute('data-tab') === 'register' ? 'register' : 'login';
+        render();
+        break;
+      case 'line-login':
+        if (window.WPLiff) WPLiff.login(absUrl('index.html?go=' + encodeURIComponent(st.afterLogin || 'profile')));
+        break;
+      case 'logout':
+        doLogout(t);
+        break;
+      case 'truck-add':
+        if (st.trucks && st.trucks.length < 20) { st.trucks.push({ plate: '', driver_name: '', driver_phone: '' }); renderTrucksEdit(); }
+        break;
+      case 'truck-rm':
+        i = Number(t.getAttribute('data-i'));
+        if (st.trucks) { st.trucks.splice(i, 1); renderTrucksEdit(); }
+        break;
+    }
+  });
+
+  app.addEventListener('input', function (ev) {
+    var t = ev.target;
+    if (!t || !t.getAttribute) return;
+    if (t.hasAttribute('data-search')) { st.q = t.value; renderGrid(); return; }
+    if (t.hasAttribute('data-qty')) {
+      var id = t.getAttribute('data-qty');
+      var it = findCart(id), p = prodById[id];
+      if (it && p) {
+        it.quantity = Math.max(U.num(t.value), 0);
+        var line = app.querySelector('[data-line="' + id.replace(/"/g, '') + '"]');
+        if (line) line.textContent = U.money(round2(it.quantity * p.price_per_unit));
+        saveCartQuiet();
+        renderSummary();
+      }
+      return;
+    }
+    if (t.hasAttribute('data-f')) {
+      var k = t.getAttribute('data-f');
+      if (t.type === 'checkbox') form[k] = t.checked;
+      else if (t.type === 'radio') { if (t.checked) form[k] = t.value; }
+      else form[k] = t.value;
+      return;
+    }
+    if (t.hasAttribute('data-truck') && st.trucks) {
+      var row = st.trucks[Number(t.getAttribute('data-i'))];
+      if (row) row[t.getAttribute('data-truck')] = t.value;
+    }
+  });
+
+  app.addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (!t || !t.getAttribute) return;
+    if (t.hasAttribute('data-qty')) {
+      var id = t.getAttribute('data-qty');
+      var it = findCart(id), p = prodById[id];
+      if (it && p) {
+        var q = round2(U.num(t.value));
+        if (q < p.min_order) { q = p.min_order; U.toast(p.name + ' สั่งขั้นต่ำ ' + U.qty(p.min_order) + ' ' + p.unit, 'error'); }
+        if (q > 100000) q = 100000;
+        it.quantity = q;
+        saveCart(); renderCartBox(); renderSummary();
+      }
+      return;
+    }
+    if (!t.hasAttribute('data-f')) return;
+    var k = t.getAttribute('data-f');
+    if (t.type === 'checkbox') form[k] = t.checked;
+    else if (t.type === 'radio') { if (t.checked) form[k] = t.value; }
+    else form[k] = t.value;
+    if (k === 'want_tax') { syncOrderSections(); }
+    else if (k === 'delivery_type') { syncOrderSections(); renderSummary(); quoteFee(); }
+    else if (k === 'delivery_lat_lng') { quoteFee(); }
+    else if (k === 'scheduled_date') { var h = byId('ix-date-help'); if (h) h.textContent = dateHelp(); }
+    else if (k === 'truck_plate') { renderTruckChips(); }
+  });
+
+  app.addEventListener('submit', function (ev) {
+    var f = ev.target;
+    var kind = f && f.getAttribute && f.getAttribute('data-form');
+    if (!kind) return;
+    ev.preventDefault();
+    var btn = f.querySelector('button:not([type="button"])');
+    var phone, pw;
+
+    if (kind === 'order') { submitOrder(); return; }
+
+    if (kind === 'track') {
+      var code = String(f.code.value || '').trim().toUpperCase().replace(/\s+/g, '');
+      if (!CODE_RE.test(code)) { U.toast('รหัสออเดอร์ไม่ถูกต้อง (รูปแบบ WP-000000-XXXXX)', 'error'); f.code.focus(); return; }
+      location.href = trackHref(code);
+      return;
+    }
+
+    if (kind === 'login') {
+      phone = f.phone.value.trim(); pw = f.password.value;
+      if (!validPhone(phone)) { U.toast('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง', 'error'); f.phone.focus(); return; }
+      if (!pw) { U.toast('กรุณากรอกรหัสผ่าน', 'error'); f.password.focus(); return; }
+      U.busy(btn, WPAuth.memberLogin(phone, pw)).then(afterAuth).catch(fail);
+      return;
+    }
+
+    if (kind === 'register') {
+      phone = f.phone.value.trim(); pw = f.password.value;
+      if (!f.full_name.value.trim()) { U.toast('กรุณากรอกชื่อ-นามสกุล', 'error'); f.full_name.focus(); return; }
+      if (!validPhone(phone)) { U.toast('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง', 'error'); f.phone.focus(); return; }
+      if (pw.length < 6) { U.toast('รหัสผ่าน/PIN ต้องยาวอย่างน้อย 6 ตัว', 'error'); f.password.focus(); return; }
+      U.busy(btn, WPAuth.memberRegister({
+        full_name: f.full_name.value.trim(), phone: phone, password: pw, company_name: f.company_name.value.trim(),
+        proof_tracking_code: String(f.proof_tracking_code.value || '').trim().toUpperCase()
+      })).then(afterAuth).catch(function (e) {
+        if (e && e.code === 'NEED_ORDER_PROOF') {
+          var box = byId('ix-proof');
+          if (box) box.hidden = false;
+          f.proof_tracking_code.focus();
+        }
+        fail(e);
+      });
+      return;
+    }
+
+    if (kind === 'profile') {
+      var tax = digits(f.tax_id.value);
+      if (!f.full_name.value.trim()) { U.toast('กรุณากรอกชื่อ-นามสกุล', 'error'); f.full_name.focus(); return; }
+      if (!validPhone(f.phone.value)) { U.toast('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง', 'error'); f.phone.focus(); return; }
+      if (tax && tax.length !== 13) { U.toast('เลขประจำตัวผู้เสียภาษีต้องมี 13 หลัก', 'error'); f.tax_id.focus(); return; }
+      var trucks = (st.trucks || []).map(function (x) {
+        return { plate: String(x.plate || '').trim(), driver_name: String(x.driver_name || '').trim(), driver_phone: String(x.driver_phone || '').trim() };
+      }).filter(function (x) { return x.plate; });
+      U.busy(btn, WPAPI.call('member.updateProfile', {
+        full_name: f.full_name.value.trim(), phone: f.phone.value.trim(), company_name: f.company_name.value.trim(),
+        tax_id: tax, tax_branch: f.tax_branch.value.trim(), billing_address: f.billing_address.value.trim(),
+        default_delivery_address: f.default_delivery_address.value.trim(), saved_trucks: trucks
+      })).then(function (m) {
+        var branch = f.tax_branch.value.trim();
+        member = m;
+        if (member && !member.tax_branch) member.tax_branch = branch;
+        boot.member = member;
+        WPAuth.updateMember(member);
+        st.trucks = null;
+        initForm();
+        U.toast('บันทึกข้อมูลแล้ว', 'ok');
+        render();
+      }).catch(fail);
+      return;
+    }
+
+    if (kind === 'password') {
+      var np = f.new_password.value;
+      if (member && member.has_password && !f.old_password.value) { U.toast('กรุณากรอกรหัสผ่านเดิม', 'error'); f.old_password.focus(); return; }
+      if (np.length < 6) { U.toast('รหัสผ่านใหม่ต้องยาวอย่างน้อย 6 ตัว', 'error'); f.new_password.focus(); return; }
+      if (np !== f.confirm_password.value) { U.toast('รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน', 'error'); f.confirm_password.focus(); return; }
+      U.busy(btn, WPAPI.call('auth.changePassword', { old_password: f.old_password ? f.old_password.value : '', new_password: np })).then(function () {
+        if (member) { member.has_password = true; WPAuth.updateMember(member); }
+        U.toast('บันทึกรหัสผ่านใหม่แล้ว', 'ok');
+        render();
+      }).catch(fail);
+    }
+  });
+
+  window.addEventListener('hashchange', render);
+
+  /** Session หมดอายุ/ถูกยกเลิก → กลับเป็น Guest */
+  window.addEventListener('wpat:auth-required', function () {
+    if (!boot || !member) return;
+    member = null;
+    boot.member = null;
+    resetMemberState();
+    initForm();
+    U.toast('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่', 'error');
+    render();
+    WPAPI.call('public.bootstrap', {}, { noToken: true }).then(function (b) {
+      setBoot(b);
+      if (st.route === 'home' || st.route === 'order') render();
+    }, function () { /* ใช้ข้อมูลเดิมต่อ */ });
+  });
+
+  /* ================================================================== เริ่มทำงาน */
+  /** อ่านพารามิเตอร์จาก URL (รวมกรณีเปิดผ่าน LIFF ที่ห่อไว้ใน liff.state) */
+  function readParams() {
+    var out = {};
+    function eat(qs) {
+      try { new URLSearchParams(qs).forEach(function (val, key) { out[key] = val; }); } catch (e) { /* ignore */ }
+    }
+    eat(location.search);
+    if (out['liff.state']) {
+      var s = String(out['liff.state']);
+      var hi = s.indexOf('#');
+      if (hi >= 0) { out._hash = s.substring(hi + 1); s = s.substring(0, hi); }
+      var qi = s.indexOf('?');
+      if (qi >= 0) eat(s.substring(qi));
+    }
+    return out;
+  }
+
+  function applyParams() {
+    var p = readParams();
+    var target = '';
+    if (p.product && prodById[p.product]) {
+      addToCart(p.product, true);
+      target = 'order';
+    }
+    var goTo = String(p.go || p._hash || '').toLowerCase();
+    if (!target && ROUTES.indexOf(goTo) >= 0) target = goTo;
+    if (location.search || target) {
+      try { history.replaceState(null, '', location.pathname + (target ? '#' + target : location.hash)); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function showFatal(e) {
+    app.innerHTML = U.topbar({ title: CFG.COMPANY_NAME || 'W PAT CO.,LTD.', subtitle: 'สั่งซื้อหินก่อสร้างออนไลน์' }) +
+      '<main class="max-w-xl mx-auto px-4 py-10"><div class="wp-card">' +
+      U.empty('⚠️', 'เปิดระบบไม่สำเร็จ', (e && e.message) || 'กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่') +
+      '<div class="text-center pb-6"><button class="wp-btn wp-btn-gold" id="ix-retry">ลองใหม่อีกครั้ง</button></div></div></main>';
+    var b = byId('ix-retry');
+    if (b) b.addEventListener('click', function () { location.reload(); });
+  }
+
+  function init() {
+    U.loading(true, 'กำลังโหลด...');
+    loadCart();
+    WPAPI.ready().then(function () {
+      return WPAPI.call('public.bootstrap', {});
+    }).then(function (b) {
+      setBoot(b);
+      if (!member && WPAuth.session()) WPAuth.clear(); // Session ในเครื่องหมดอายุแล้ว
+      var liffId = boot.liff_id || CFG.LIFF_ID || '';
+      if (!liffId || !window.WPLiff) return null;
+      return WPLiff.init(liffId).then(function (ls) {
+        if (!ls || !ls.loggedIn || !ls.idToken || member) return null;
+        // เปิดผ่าน LINE: ล็อกอินอัตโนมัติ แล้วโหลดราคาตามระดับสมาชิก
+        return WPAuth.lineLogin(ls.idToken).then(function () {
+          return WPAPI.call('public.bootstrap', {}).then(setBoot);
+        }).catch(function () { /* ใช้งานต่อแบบ Guest */ });
+      });
+    }).then(function () {
+      initForm();
+      renderShell();
+      applyParams();
+      U.loading(false);
+      render();
+    }).catch(function (e) {
+      U.loading(false);
+      showFatal(e);
+    });
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

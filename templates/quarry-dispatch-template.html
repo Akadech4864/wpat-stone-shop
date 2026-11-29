@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<title>ใบแจ้งคิวโรงโม่ {{DOC_NUMBER}}</title>
+<!--
+  แบบฟอร์ม: ใบแจ้งคิวโรงโม่ (ส่งให้ฝ่ายโรงโม่เตรียมตักหิน)
+  ⚠️ เอกสารนี้ "ไม่แสดงราคา" โดยเจตนา: ระบบไม่ส่งข้อมูลราคา/ยอดเงินมาให้ Template นี้เลย
+-->
+<style>
+  @page { size: A4; margin: 14mm; }
+  body { font-family: 'Sarabun', 'TH Sarabun New', 'Tahoma', sans-serif; font-size: 11.5pt; color: #1E293B; margin: 0; line-height: 1.4; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { vertical-align: top; padding: 0; }
+  .co-th { font-size: 16pt; font-weight: bold; color: #0B234A; }
+  .small { font-size: 9.5pt; color: #475569; }
+  .title { font-size: 19pt; font-weight: bold; color: #0B234A; text-align: right; }
+  .bar { border-bottom: 4px solid #EAB338; padding-bottom: 8px; }
+  .form td { border: 1px solid #94A3B8; padding: 8px 10px; }
+  .k { background: #F1F5F9; color: #334155; width: 19%; white-space: nowrap; font-weight: bold; }
+  .v { font-size: 12.5pt; }
+  .big { font-size: 17pt; font-weight: bold; color: #0B234A; }
+  .items th { background: #0B234A; color: #fff; padding: 7px; border: 1px solid #0B234A; }
+  .items td { border: 1px solid #94A3B8; padding: 8px; font-size: 13pt; }
+  .c { text-align: center; }
+  .r { text-align: right; }
+  .fill td { border: 1px solid #94A3B8; padding: 12px 10px; height: 22px; }
+  .sign td { text-align: center; padding-top: 40px; width: 50%; }
+  .sign .ln { border-top: 1px solid #475569; margin: 0 40px 3px 40px; }
+</style>
+</head>
+<body>
+<!--COPY_START-->
+<table class="bar">
+  <tr>
+    <td style="width:80px"><!--IF:LOGO_DATA_URI--><img src="{{{LOGO_DATA_URI}}}" width="70" height="70" alt="logo"><!--ENDIF:LOGO_DATA_URI--></td>
+    <td>
+      <div class="co-th">{{COMPANY_NAME_TH}}</div>
+      <div class="small">{{COMPANY_NAME}} &nbsp; โทรศัพท์ {{COMPANY_PHONE}}</div>
+      <div style="margin-top:4px">เรียน: <b>{{QUARRY_NAME}}</b></div>
+    </td>
+    <td style="width:210px">
+      <div class="title">ใบแจ้งคิวโรงโม่</div>
+      <table style="margin-top:6px">
+        <tr><td class="small r">เลขที่ &nbsp;</td><td><b>{{DOC_NUMBER}}</b></td></tr>
+        <tr><td class="small r">วันที่ออก &nbsp;</td><td>{{DOC_DATE}}</td></tr>
+      </table>
+    </td>
+  </tr>
+</table>
+
+<table class="form" style="margin-top:14px">
+  <tr>
+    <td class="k">นัดเข้ารับหิน</td><td class="big" style="width:31%">{{SCHEDULED_DATE}}<br><span style="font-size:13pt">{{SCHEDULED_SLOT}}</span></td>
+    <td class="k">ทะเบียนรถ</td><td class="big">{{TRUCK_PLATE}}</td>
+  </tr>
+  <tr>
+    <td class="k">ชื่อลูกค้า</td><td class="v"><b>{{CUSTOMER_NAME}}</b></td>
+    <td class="k">พนักงานขับรถ</td><td class="v">{{DRIVER_NAME}}<br>{{DRIVER_PHONE}}</td>
+  </tr>
+  <tr>
+    <td class="k">รูปแบบ</td><td class="v">{{DELIVERY_TYPE_LABEL}}</td>
+    <td class="k">รหัสออเดอร์</td><td class="v"><b>{{ORDER_CODE}}</b></td>
+  </tr>
+</table>
+
+<table class="items" style="margin-top:12px">
+  <tr><th style="width:9%">ลำดับ</th><th style="width:13%">รหัส</th><th>สินค้าที่ต้องตัก</th><th style="width:17%">จำนวน</th><th style="width:12%">หน่วย</th></tr>
+  {{{ITEM_ROWS_NOPRICE}}}
+</table>
+
+<div style="margin-top:14px; font-weight:bold; color:#0B234A">บันทึกการชั่งน้ำหนัก (สำหรับเจ้าหน้าที่โรงโม่ — หรือบันทึกในระบบที่หน้า quarry.html)</div>
+<table class="fill" style="margin-top:6px">
+  <tr><td class="k">เวลาเข้า</td><td style="width:31%"></td><td class="k">น้ำหนักเข้า (ตัน)</td><td></td></tr>
+  <tr><td class="k">เวลาออก</td><td></td><td class="k">น้ำหนักออก (ตัน)</td><td></td></tr>
+  <tr><td class="k">หมายเหตุ</td><td></td><td class="k">น้ำหนักสุทธิ (ตัน)</td><td></td></tr>
+</table>
+
+<table style="margin-top:12px">
+  <tr>
+    <td class="small">สแกน QR นี้ที่หน้า "ฝ่ายโรงโม่หิน" เพื่อรับรถเข้าตักหินและบันทึกน้ำหนักได้ทันที</td>
+    <td style="width:120px; text-align:center"><!--IF:QR_DATA_URI--><img src="{{{QR_DATA_URI}}}" width="100" height="100" alt="QR"><!--ENDIF:QR_DATA_URI--></td>
+  </tr>
+</table>
+
+<table class="sign">
+  <tr>
+    <td><div class="ln"></div>ผู้บรรทุก</td>
+    <td><div class="ln"></div>พนักงานชั่ง</td>
+  </tr>
+</table>
+<!--COPY_END-->
+</body>
+</html>

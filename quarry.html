@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0B234A">
+<title>ฝ่ายโรงโม่หิน — คิวรถเข้ารับหิน | W PAT CO.,LTD.</title>
+<link rel="icon" href="assets/logo-wpat-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="js/tailwind-config.js"></script>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/ui.js"></script>
+<script>
+/**
+ * quarry.html — หน้าฝ่ายโรงโม่หิน (QUARRY_STAFF)
+ * เห็นเฉพาะคิวรถของโรงโม่ตัวเอง — ไม่มีราคาขาย ยอดเงิน สลิป หรือใบเสร็จ (API quarry.* ไม่ส่งมาให้)
+ * การทำงาน: สแกน QR / กดรับรถเข้าตักหิน → กรอกน้ำหนัก + รูปใบชั่ง → ระบบปิดงานอัตโนมัติ
+ */
+(function () {
+  'use strict';
+  var app = document.getElementById('app');
+  var E = WPUI.esc;
+  WPAuth.useRealm('staff');
+
+  var PICKUP_META = {
+    SCHEDULED: ['รอรถเข้า', 'slate'],
+    DRIVER_EN_ROUTE: ['กำลังเดินทางมา', 'blue'],
+    AT_QUARRY: ['ถึงหน้าโรงโม่แล้ว', 'amber'],
+    LOADING: ['กำลังตักหิน', 'gold'],
+    COMPLETED: ['เสร็จแล้ว', 'green'],
+    OUT_FOR_DELIVERY: ['ออกจัดส่ง', 'blue']
+  };
+  var TABS = [['today', 'วันนี้'], ['upcoming', 'ล่วงหน้า'], ['done', 'เสร็จแล้ว']];
+  var CODE_RE = /WP-\d{6}-[A-Z0-9]{4,8}/i;
+
+  var st = { user: null, tab: 'today', queue: null, loading: false, lookup: null };
+  var scan = { instance: null, open: false, busy: false, lib: null, lastBad: 0 };
+  var timer = null;
+
+  var css = document.createElement('style');
+  css.textContent =
+    '.q-btn{min-height:52px;font-size:1.02rem;flex:1 1 210px}' +
+    '.q-item{display:flex;align-items:baseline;justify-content:space-between;gap:.75rem;padding:.4rem 0;border-top:1px dashed var(--line)}' +
+    '.q-item:first-child{border-top:0}' +
+    '.q-tab{min-height:48px;font-size:.98rem;padding:.5rem 1.1rem}' +
+    '.q-top{min-width:48px;min-height:48px}' +
+    '#q-reader{width:100%;min-height:240px;background:#0F172A;border-radius:1rem;overflow:hidden}' +
+    '#q-reader video{border-radius:1rem}' +
+    '.q-photo-preview{margin-top:.6rem;width:100%;max-height:260px;object-fit:contain;border-radius:.8rem;border:1px solid var(--line);background:#F1F5F9}' +
+    '.q-weights{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem;text-align:center}' +
+    '.q-weights > div{background:#F1F5F9;border-radius:.7rem;padding:.45rem .2rem}' +
+    '.q-weights b{display:block;font-family:Prompt,sans-serif;font-size:1.1rem;color:var(--navy)}' +
+    '.q-weights .net{background:var(--navy)}.q-weights .net b{color:var(--gold)}.q-weights .net span{color:#CBD5E1}' +
+    '.q-weights span{font-size:.75rem;color:var(--muted)}';
+  document.head.appendChild(css);
+
+  /* ---------------- ตัวช่วย ---------------- */
+  function safeUrl(u) { u = String(u || ''); return /^https?:\/\//i.test(u) ? u : ''; }
+  function telHref(p) { var d = String(p || '').replace(/[^\d+]/g, ''); return d ? 'tel:' + d : ''; }
+  function hasVal(v) { return v !== '' && v !== null && v !== undefined; }
+  /** '' → null, ตัวเลขไม่ถูกต้อง → NaN, อื่น ๆ → ตัวเลขทศนิยม 2 ตำแหน่ง */
+  function parseTon(v) {
+    var s = String(v === null || v === undefined ? '' : v).replace(/,/g, '').trim();
+    if (s === '') return null;
+    var n = Number(s);
+    return isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : NaN;
+  }
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onload = resolve;
+      s.onerror = function () { reject(new Error('โหลดตัวสแกน QR ไม่สำเร็จ')); };
+      document.head.appendChild(s);
+    });
+  }
+  function closeAllModals() {
+    stopScanner();
+    WPUI.qsa('.wp-backdrop').forEach(function (m) { m.remove(); });
+  }
+  function findItem(id) {
+    var found = null;
+    if (st.queue) {
+      ['today', 'upcoming', 'done'].forEach(function (k) {
+        (st.queue[k] || []).forEach(function (v) { if (String(v.order_id) === String(id)) found = v; });
+      });
+    }
+    if (!found && st.lookup && String(st.lookup.order_id) === String(id)) found = st.lookup;
+    return found;
+  }
+
+  /* ---------------- ชิ้นส่วนการ์ดคิว ---------------- */
+  function pickupBadge(v) {
+    var m = PICKUP_META[v.pickup_status] || [v.pickup_status || '-', 'slate'];
+    return '<span class="wp-badge wp-badge-' + m[1] + '" style="font-size:.85rem;padding:.25rem .7rem">' + E(m[0]) + '</span>';
+  }
+  function itemsHtml(v) {
+    return '<div style="margin-top:.6rem">' + (v.items || []).map(function (it) {
+      return '<div class="q-item"><span style="font-size:1.12rem;font-weight:600">' + E(it.product_name) +
+        (it.size_spec ? ' <span class="wp-muted" style="font-size:.85rem;font-weight:400">' + E(it.size_spec) + '</span>' : '') + '</span>' +
+        '<span class="font-display num" style="font-size:1.3rem;font-weight:700;color:var(--navy);white-space:nowrap">' +
+        E(WPUI.qty(it.quantity)) + ' <span style="font-size:.95rem;font-weight:500">' + E(it.unit) + '</span></span></div>';
+    }).join('') + '</div>';
+  }
+  function weightsHtml(v) {
+    if (!hasVal(v.weighbridge_weight) && !hasVal(v.weight_in) && !hasVal(v.weight_out)) return '';
+    function cell(label, val, cls) {
+      return '<div class="' + (cls || '') + '"><b class="num">' + (hasVal(val) ? E(WPUI.qty(val)) : '–') + '</b><span>' + label + ' (ตัน)</span></div>';
+    }
+    return '<div class="q-weights" style="margin-top:.7rem">' + cell('น้ำหนักเข้า', v.weight_in) + cell('น้ำหนักออก', v.weight_out) +
+      cell('น้ำหนักสุทธิ', v.weighbridge_weight, 'net') + '</div>';
+  }
+  function actionsHtml(v) {
+    function b(act, style, label) {
+      return '<button type="button" class="wp-btn wp-btn-' + style + ' q-btn" data-act="' + act + '" data-id="' + E(v.order_id) + '">' + label + '</button>';
+    }
+    if (v.order_status === 'PICKUP_ISSUED') return b('checkin', 'gold', '🚛 รับรถเข้าตักหิน');
+    if (v.order_status === 'AT_QUARRY_LOADING') {
+      if (v.pickup_status === 'AT_QUARRY') return b('checkin', 'primary', '⛏️ เริ่มตักหิน') + b('complete', 'outline', '⚖️ กรอกน้ำหนัก / ปล่อยรถ');
+      return b('complete', 'gold', '⚖️ กรอกน้ำหนัก / ปล่อยรถ');
+    }
+    return '';
+  }
+  /** เนื้อหาการ์ดคิว (ใช้ทั้งในรายการและในหน้าต่างผลสแกน) */
+  function cardInner(v) {
+    var tel = telHref(v.driver_phone);
+    var dispatch = v.dispatch ? safeUrl(v.dispatch.url) : '';
+    var weigh = safeUrl(v.weighbridge_url);
+    var times = [];
+    if (v.en_route_at && !v.arrived_at) times.push('ออกเดินทาง ' + WPUI.thaiDate(v.en_route_at, true));
+    if (v.arrived_at) times.push('เข้าโรงโม่ ' + WPUI.thaiDate(v.arrived_at, true));
+    if (v.released_at) times.push('ปล่อยรถ ' + WPUI.thaiDate(v.released_at, true));
+    return '<div class="flex items-start justify-between gap-3">' +
+      '<div><div class="font-display num" style="font-size:1.3rem;font-weight:600;color:var(--navy);line-height:1.2">' +
+      E(v.scheduled_time_slot ? v.scheduled_time_slot + ' น.' : '-') + '</div>' +
+      '<div class="wp-muted" style="font-size:.9rem">' + E(v.scheduled_date ? 'วัน' + WPUI.thaiDayName(v.scheduled_date) + ' ' + WPUI.thaiDate(v.scheduled_date) : '') + '</div></div>' +
+      '<div style="text-align:right;display:flex;flex-direction:column;gap:.3rem;align-items:flex-end">' + pickupBadge(v) +
+      (v.is_late ? '<span class="wp-badge wp-badge-red" style="font-size:.85rem;padding:.25rem .7rem">⏰ เลยนัด</span>' : '') +
+      (v.delivery_type === 'STORE_DELIVERY' ? '<span class="wp-badge wp-badge-purple">รถของร้านจัดส่ง</span>' : '') +
+      '</div></div>' +
+      '<div class="flex items-center gap-3 flex-wrap" style="margin-top:.7rem">' +
+      '<span class="wp-plate" style="font-size:1.3rem">' + E(v.truck_plate || 'ไม่ระบุทะเบียน') + '</span>' +
+      '<span class="wp-muted num" style="font-size:.88rem">' + E(v.tracking_code) + '</span></div>' +
+      '<div style="margin-top:.5rem;font-size:1.08rem;font-weight:600">' + E(v.customer_name || '-') + '</div>' +
+      itemsHtml(v) +
+      ((v.driver_name || tel) ? '<div class="flex items-center gap-2 flex-wrap" style="margin-top:.6rem">' + WPUI.icon('user') +
+        '<span>' + E(v.driver_name || 'คนขับ') + '</span>' +
+        (tel ? '<a class="wp-btn wp-btn-outline wp-btn-sm" style="min-height:44px" href="' + E(tel) + '">' + WPUI.icon('phone') + ' ' + E(v.driver_phone) + '</a>' : '') +
+        '</div>' : '') +
+      weightsHtml(v) +
+      (times.length ? '<div class="wp-muted" style="font-size:.85rem;margin-top:.5rem">' + WPUI.icon('clock') + ' ' + E(times.join(' • ')) + '</div>' : '') +
+      (v.quarry_notes ? '<div class="wp-muted" style="font-size:.88rem;margin-top:.3rem">หมายเหตุ: ' + E(v.quarry_notes) + '</div>' : '') +
+      ((dispatch || weigh) ? '<div class="flex gap-2 flex-wrap" style="margin-top:.7rem">' +
+        (dispatch ? '<a class="wp-btn wp-btn-outline wp-btn-sm" style="min-height:44px" target="_blank" rel="noopener" href="' + E(dispatch) + '">' + WPUI.icon('doc') +
+          ' ใบแจ้งคิว PDF' + (v.dispatch.doc_number ? ' <span class="wp-muted num" style="font-weight:400">' + E(v.dispatch.doc_number) + '</span>' : '') + '</a>' : '') +
+        (weigh ? '<a class="wp-btn wp-btn-outline wp-btn-sm" style="min-height:44px" target="_blank" rel="noopener" href="' + E(weigh) + '">' + WPUI.icon('scale') + ' รูปใบชั่ง</a>' : '') +
+        '</div>' : '');
+  }
+  function cardHtml(v) {
+    var accent = v.order_status === 'AT_QUARRY_LOADING' ? 'var(--gold)' : (v.is_late ? '#DC2626' : 'var(--navy)');
+    var actions = actionsHtml(v);
+    return '<article class="wp-card wp-card-pad" style="border-left:6px solid ' + accent + '">' + cardInner(v) +
+      (actions ? '<div class="flex gap-2 flex-wrap" style="margin-top:.9rem">' + actions + '</div>' : '') + '</article>';
+  }
+
+  /* ---------------- โครงหน้า ---------------- */
+  function renderShell() {
+    var u = st.user || {};
+    app.innerHTML =
+      WPUI.topbar({
+        title: u.quarry_name || 'ฝ่ายโรงโม่หิน',
+        subtitle: (u.full_name ? u.full_name + ' • ' : '') + 'คิวรถเข้ารับหิน',
+        home: 'quarry.html',
+        actions:
+          '<button type="button" class="wp-btn wp-btn-ghost q-top" id="q-refresh" aria-label="รีเฟรช">' + WPUI.icon('refresh') + '<span class="hidden sm:inline">รีเฟรช</span></button>' +
+          '<button type="button" class="wp-btn wp-btn-ghost q-top" id="q-logout" aria-label="ออกจากระบบ">' + WPUI.icon('logout') + '<span class="hidden sm:inline">ออกจากระบบ</span></button>'
+      }) +
+      '<main class="max-w-3xl mx-auto px-3 sm:px-4 py-4" style="padding-bottom:3rem">' +
+      '<div class="grid grid-cols-4 gap-2" id="q-summary"></div>' +
+      '<button type="button" class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block" id="q-scan" style="margin-top:.9rem;min-height:60px;font-size:1.15rem">📷 สแกน QR รับรถ</button>' +
+      '<div class="wp-tabs" id="q-tabs" style="margin-top:1rem" role="tablist"></div>' +
+      '<div id="q-list" style="margin-top:.8rem;display:flex;flex-direction:column;gap:.8rem"></div>' +
+      '<div id="q-updated" class="wp-muted" style="text-align:center;font-size:.8rem;margin-top:1.2rem"></div>' +
+      '</main>';
+
+    document.getElementById('q-refresh').addEventListener('click', function () {
+      load(false).then(function (ok) { if (ok) WPUI.toast('อัปเดตคิวล่าสุดแล้ว', 'ok'); });
+    });
+    document.getElementById('q-logout').addEventListener('click', function () {
+      WPUI.confirm({ title: 'ออกจากระบบ', message: 'ต้องการออกจากระบบใช่หรือไม่?', okText: 'ออกจากระบบ' }).then(function (yes) {
+        if (!yes) return;
+        WPAuth.logout().then(showLogin);
+      });
+    });
+    document.getElementById('q-scan').addEventListener('click', openScan);
+    document.getElementById('q-tabs').addEventListener('click', function (ev) {
+      var t = ev.target.closest('[data-tab]');
+      if (!t) return;
+      st.tab = t.getAttribute('data-tab');
+      renderQueue();
+    });
+    document.getElementById('q-list').addEventListener('click', function (ev) {
+      var retry = ev.target.closest('[data-retry]');
+      if (retry) { load(false); return; }
+      var b = ev.target.closest('[data-act]');
+      if (!b) return;
+      var v = findItem(b.getAttribute('data-id'));
+      if (v) doAct(b.getAttribute('data-act'), v);
+    });
+    renderQueue();
+  }
+
+  function renderQueue() {
+    var sumEl = document.getElementById('q-summary');
+    var tabsEl = document.getElementById('q-tabs');
+    var listEl = document.getElementById('q-list');
+    if (!sumEl || !tabsEl || !listEl) return;
+    var q = st.queue;
+    var s = (q && q.summary) || {};
+    var cards = [
+      ['รอเข้า', s.waiting, '#0B234A', '#EEF3FA'],
+      ['กำลังตัก', s.loading, '#8A5A00', '#FDF6E3'],
+      ['เสร็จวันนี้', s.done_today, '#166534', '#F0FDF4'],
+      ['ล่วงหน้า', s.upcoming, '#475569', '#F1F5F9']
+    ];
+    sumEl.innerHTML = cards.map(function (c) {
+      return '<div class="wp-card" style="text-align:center;padding:.6rem .2rem;background:' + c[3] + '">' +
+        '<div class="font-display num" style="font-size:1.8rem;font-weight:700;line-height:1.1;color:' + c[2] + '">' + (q ? E(c[1] || 0) : '–') + '</div>' +
+        '<div style="font-size:.8rem;font-weight:600;color:' + c[2] + '">' + c[0] + '</div></div>';
+    }).join('');
+
+    tabsEl.innerHTML = TABS.map(function (t) {
+      var n = q ? (q[t[0]] || []).length : 0;
+      return '<button type="button" role="tab" class="wp-tab q-tab ' + (st.tab === t[0] ? 'active' : '') + '" data-tab="' + t[0] + '">' + t[1] +
+        (n ? '<span class="cnt">' + n + '</span>' : '') + '</button>';
+    }).join('');
+
+    if (!q) {
+      listEl.innerHTML = '<div class="wp-skeleton" style="height:150px"></div><div class="wp-skeleton" style="height:150px"></div>';
+      return;
+    }
+    var rows = q[st.tab] || [];
+    if (!rows.length) {
+      var emptyText = {
+        today: ['🚛', 'ยังไม่มีคิวรถวันนี้', 'เมื่อมีออเดอร์ที่ออกใบสั่งของแล้ว คิวจะขึ้นที่นี่อัตโนมัติ'],
+        upcoming: ['📅', 'ยังไม่มีคิวล่วงหน้า', ''],
+        done: ['✅', 'ยังไม่มีรายการที่เสร็จแล้ว', 'แสดงรายการย้อนหลัง 7 วัน']
+      }[st.tab];
+      listEl.innerHTML = '<div class="wp-card">' + WPUI.empty(emptyText[0], emptyText[1], emptyText[2]) + '</div>';
+    } else {
+      listEl.innerHTML = rows.map(cardHtml).join('');
+    }
+    var now = new Date();
+    document.getElementById('q-updated').textContent = 'อัปเดตล่าสุด ' + ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2) +
+      ' น. • รีเฟรชอัตโนมัติทุก 45 วินาที';
+  }
+
+  /** โหลดคิว — คืน Promise<boolean> (สำเร็จหรือไม่) */
+  function load(silent) {
+    if (st.loading) return Promise.resolve(false);
+    st.loading = true;
+    var btn = document.getElementById('q-refresh');
+    if (btn) btn.disabled = true;
+    return WPAPI.call('quarry.queue', {}).then(function (q) {
+      st.queue = q;
+      renderQueue();
+      return true;
+    }).catch(function (e) {
+      if (e.code !== 'AUTH_REQUIRED' && !silent) WPUI.toast(e.message || 'โหลดคิวไม่สำเร็จ', 'error');
+      var listEl = document.getElementById('q-list');
+      if (!st.queue && listEl && e.code !== 'AUTH_REQUIRED') {
+        listEl.innerHTML = '<div class="wp-card">' + WPUI.empty('⚠️', 'โหลดคิวรถไม่สำเร็จ', e.message || '') +
+          '<div style="text-align:center;padding-bottom:1.2rem"><button type="button" class="wp-btn wp-btn-primary" data-retry style="min-height:48px">' +
+          WPUI.icon('refresh') + ' ลองใหม่</button></div></div>';
+      }
+      return false;
+    }).then(function (ok) {
+      st.loading = false;
+      var b = document.getElementById('q-refresh');
+      if (b) b.disabled = false;
+      return ok;
+    });
+  }
+
+  function doAct(act, v) {
+    if (act === 'checkin') openCheckin(v);
+    else if (act === 'complete') openComplete(v);
+  }
+
+  function summaryBox(v) {
+    return '<div class="wp-alert wp-alert-info" style="margin-bottom:1rem">' +
+      '<div class="flex items-center gap-3 flex-wrap"><span class="wp-plate">' + E(v.truck_plate || '-') + '</span>' +
+      '<span class="num wp-muted" style="font-size:.85rem">' + E(v.tracking_code) + '</span></div>' +
+      '<div style="margin-top:.35rem;font-weight:600">' + E(v.customer_name || '-') + '</div>' +
+      '<div style="font-size:1.05rem">' + E(v.items_text || '') + '</div></div>';
+  }
+
+  /* ---------------- รับรถเข้าตักหิน (ON_TRUCK_CHECKIN) ---------------- */
+  function openCheckin(v) {
+    var starting = v.order_status === 'AT_QUARRY_LOADING';
+    var m = WPUI.modal({
+      title: starting ? 'เริ่มตักหิน' : 'รับรถเข้าตักหิน',
+      html: summaryBox(v) +
+        '<div class="wp-field"><label class="wp-label" for="ci-in">น้ำหนักรถเปล่า / น้ำหนักเข้า (ตัน) <span class="wp-muted" style="font-weight:400">— ไม่บังคับ</span></label>' +
+        '<input class="wp-input" id="ci-in" inputmode="decimal" autocomplete="off" placeholder="เช่น 12.40" value="' + (hasVal(v.weight_in) ? E(v.weight_in) : '') + '" style="font-size:1.25rem;min-height:54px">' +
+        '<div class="wp-help">กรอกได้ภายหลังตอนปล่อยรถ</div></div>' +
+        '<div class="wp-alert wp-alert-danger" id="ci-err" hidden></div>',
+      footer: '<button type="button" class="wp-btn wp-btn-outline" data-no style="min-height:52px">ยกเลิก</button>' +
+        '<button type="button" class="wp-btn wp-btn-gold q-btn" data-yes>✅ ' + (starting ? 'ยืนยันเริ่มตักหิน' : 'ยืนยันรับรถเข้า') + '</button>'
+    });
+    var input = m.body.querySelector('#ci-in');
+    var err = m.body.querySelector('#ci-err');
+    m.foot.querySelector('[data-no]').addEventListener('click', function () { m.close(); });
+    m.foot.querySelector('[data-yes]').addEventListener('click', function () {
+      var w = parseTon(input.value);
+      err.hidden = true;
+      if (w !== null && (isNaN(w) || w > 200)) {
+        err.textContent = 'กรุณากรอกน้ำหนักเป็นตัวเลขหน่วยตัน เช่น 12.40';
+        err.hidden = false;
+        input.focus();
+        return;
+      }
+      var payload = { order_id: v.order_id };
+      if (w !== null && w > 0) payload.weight_in = w;
+      WPUI.busy(this, WPAPI.call('quarry.checkin', payload)).then(function () {
+        m.close();
+        WPUI.toast('รับรถทะเบียน ' + (v.truck_plate || '') + ' เข้าตักหินแล้ว', 'ok');
+        st.tab = 'today';
+        load(true);
+      }).catch(function (e) {
+        if (e.code === 'AUTH_REQUIRED') return;
+        err.textContent = e.message || 'ทำรายการไม่สำเร็จ';
+        err.hidden = false;
+        WPUI.toast(e.message || 'ทำรายการไม่สำเร็จ', 'error');
+        load(true);
+      });
+    });
+  }
+
+  /* ---------------- กรอกน้ำหนัก + รูปใบชั่ง → ปล่อยรถ (ON_WEIGHBRIDGE_DONE) ---------------- */
+  function photoField(id, label, required) {
+    return '<div class="wp-field"><span class="wp-label">' + label + (required ? ' <span class="req">*</span>' : ' <span class="wp-muted" style="font-weight:400">— ไม่บังคับ</span>') + '</span>' +
+      '<label class="wp-btn wp-btn-outline wp-btn-block" style="min-height:54px;cursor:pointer" tabindex="0" data-photo-label="' + id + '">' +
+      WPUI.icon('camera') + ' <span data-photo-text="' + id + '">ถ่ายรูป / เลือกรูป</span>' +
+      '<input type="file" accept="image/*" capture="environment" id="' + id + '" hidden></label>' +
+      '<img class="q-photo-preview" data-photo-preview="' + id + '" alt="ตัวอย่างรูป" hidden></div>';
+  }
+  function bindPhoto(root, id, store, field) {
+    var input = root.querySelector('#' + id);
+    var label = root.querySelector('[data-photo-label="' + id + '"]');
+    var text = root.querySelector('[data-photo-text="' + id + '"]');
+    var preview = root.querySelector('[data-photo-preview="' + id + '"]');
+    label.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); input.click(); }
+    });
+    input.addEventListener('change', function () {
+      var file = input.files && input.files[0];
+      if (!file) return;
+      text.textContent = 'กำลังเตรียมรูป...';
+      WPUI.compressImage(file).then(function (r) {
+        store[field] = r.dataUrl;
+        store[field + '_mime'] = r.mime;
+        preview.src = r.dataUrl;
+        preview.hidden = false;
+        text.textContent = 'ถ่ายใหม่ / เปลี่ยนรูป';
+      }).catch(function (e) {
+        text.textContent = 'ถ่ายรูป / เลือกรูป';
+        WPUI.toast(e.message || 'เปิดรูปไม่ได้', 'error');
+      });
+      input.value = '';
+    });
+  }
+
+  function openComplete(v) {
+    var photos = {};
+    var m = WPUI.modal({
+      title: 'กรอกน้ำหนัก / ปล่อยรถ',
+      size: 'lg',
+      html: summaryBox(v) +
+        '<div class="grid grid-cols-2 gap-3">' +
+        '<div class="wp-field"><label class="wp-label" for="cp-in">น้ำหนักเข้า (ตัน)</label>' +
+        '<input class="wp-input" id="cp-in" inputmode="decimal" autocomplete="off" placeholder="เช่น 12.40" value="' + (hasVal(v.weight_in) ? E(v.weight_in) : '') + '" style="font-size:1.25rem;min-height:54px"></div>' +
+        '<div class="wp-field"><label class="wp-label" for="cp-out">น้ำหนักออก (ตัน)</label>' +
+        '<input class="wp-input" id="cp-out" inputmode="decimal" autocomplete="off" placeholder="เช่น 27.72" style="font-size:1.25rem;min-height:54px"></div>' +
+        '</div>' +
+        '<div class="wp-field"><label class="wp-label" for="cp-net">น้ำหนักสุทธิ (ตัน) <span class="req">*</span></label>' +
+        '<input class="wp-input" id="cp-net" inputmode="decimal" autocomplete="off" placeholder="เช่น 15.32" style="font-size:1.25rem;min-height:54px">' +
+        '<div class="wp-help" id="cp-net-help">กรอกน้ำหนักเข้า–ออก ระบบจะคำนวณให้ หรือพิมพ์น้ำหนักสุทธิโดยตรง</div></div>' +
+        '<div style="background:var(--navy);border-radius:1rem;padding:.8rem;text-align:center;margin-bottom:1rem">' +
+        '<div style="font-size:.85rem;color:#CBD5E1">น้ำหนักสุทธิที่จะบันทึก</div>' +
+        '<div class="font-display num" id="cp-net-big" style="font-size:2.4rem;font-weight:700;color:var(--gold);line-height:1.15">–</div></div>' +
+        photoField('cp-weigh', 'รูปใบชั่งน้ำหนัก', true) +
+        photoField('cp-load', 'รูปหินบนรถ', false) +
+        '<div class="wp-field"><label class="wp-label" for="cp-notes">หมายเหตุ</label>' +
+        '<textarea class="wp-textarea" id="cp-notes" maxlength="500" placeholder="(ถ้ามี)"></textarea></div>' +
+        '<div class="wp-alert wp-alert-danger" id="cp-err" hidden></div>',
+      footer: '<button type="button" class="wp-btn wp-btn-outline" data-no style="min-height:52px">ยกเลิก</button>' +
+        '<button type="button" class="wp-btn wp-btn-gold q-btn" data-yes>✅ ยืนยันปล่อยรถ</button>'
+    });
+    var inEl = m.body.querySelector('#cp-in');
+    var outEl = m.body.querySelector('#cp-out');
+    var netEl = m.body.querySelector('#cp-net');
+    var help = m.body.querySelector('#cp-net-help');
+    var big = m.body.querySelector('#cp-net-big');
+    var err = m.body.querySelector('#cp-err');
+    bindPhoto(m.body, 'cp-weigh', photos, 'weigh');
+    bindPhoto(m.body, 'cp-load', photos, 'load');
+
+    function recalc() {
+      var wIn = parseTon(inEl.value), wOut = parseTon(outEl.value);
+      var both = wIn !== null && wOut !== null && !isNaN(wIn) && !isNaN(wOut);
+      if (both) {
+        var net = Math.round((wOut - wIn) * 100) / 100;
+        netEl.value = net > 0 ? net.toFixed(2) : '';
+        netEl.readOnly = true;
+        netEl.style.background = '#F1F5F9';
+        help.textContent = net > 0 ? 'คำนวณจาก น้ำหนักออก − น้ำหนักเข้า' : 'น้ำหนักออกต้องมากกว่าน้ำหนักเข้า';
+        help.style.color = net > 0 ? '' : '#DC2626';
+      } else {
+        netEl.readOnly = false;
+        netEl.style.background = '';
+        help.textContent = 'กรอกน้ำหนักเข้า–ออก ระบบจะคำนวณให้ หรือพิมพ์น้ำหนักสุทธิโดยตรง';
+        help.style.color = '';
+      }
+      var n = parseTon(netEl.value);
+      big.textContent = (n !== null && !isNaN(n) && n > 0) ? WPUI.qty(n) + ' ตัน' : '–';
+    }
+    [inEl, outEl, netEl].forEach(function (el) { el.addEventListener('input', recalc); });
+    recalc();
+
+    function fail(msg, focusEl) {
+      err.textContent = msg;
+      err.hidden = false;
+      if (focusEl) focusEl.focus();
+      err.scrollIntoView({ block: 'nearest' });
+    }
+    m.foot.querySelector('[data-no]').addEventListener('click', function () { m.close(); });
+    m.foot.querySelector('[data-yes]').addEventListener('click', function () {
+      err.hidden = true;
+      var wIn = parseTon(inEl.value), wOut = parseTon(outEl.value), net = parseTon(netEl.value);
+      if ((wIn !== null && isNaN(wIn)) || (wOut !== null && isNaN(wOut)) || (net !== null && isNaN(net))) {
+        return fail('กรุณากรอกน้ำหนักเป็นตัวเลขหน่วยตัน เช่น 15.32', inEl);
+      }
+      var payload = { order_id: v.order_id, notes: m.body.querySelector('#cp-notes').value.trim() };
+      if (wIn !== null) payload.weight_in = wIn;
+      if (wOut !== null) payload.weight_out = wOut;
+      if (wIn !== null && wOut !== null) {
+        if (wOut <= wIn) return fail('น้ำหนักออกต้องมากกว่าน้ำหนักเข้า', outEl);
+        net = Math.round((wOut - wIn) * 100) / 100;
+      } else {
+        if (net === null || !(net > 0)) return fail('กรุณากรอกน้ำหนักเข้า–ออก หรือน้ำหนักสุทธิ (ตัน)', netEl);
+        payload.net_weight = net;
+      }
+      if (net > 200) return fail('น้ำหนักสุทธิสูงผิดปกติ กรุณาตรวจสอบว่ากรอกเป็นหน่วย "ตัน"', netEl);
+      if (!photos.weigh) return fail('กรุณาแนบรูปใบชั่งน้ำหนัก');
+      payload.weigh_image_base64 = photos.weigh;
+      payload.weigh_mime = photos.weigh_mime;
+      if (photos.load) { payload.load_image_base64 = photos.load; payload.load_mime = photos.load_mime; }
+
+      WPUI.busy(this, WPAPI.call('quarry.complete', payload)).then(function (res) {
+        m.close();
+        WPUI.toast('ปล่อยรถทะเบียน ' + (v.truck_plate || '') + ' แล้ว • น้ำหนักสุทธิ ' + WPUI.qty(res.weighbridge_weight) + ' ตัน', 'ok');
+        if (res && res.warning) WPUI.toast(res.warning);
+        load(true);
+      }).catch(function (e) {
+        if (e.code === 'AUTH_REQUIRED') return;
+        fail(e.message || 'บันทึกไม่สำเร็จ กรุณาลองใหม่');
+        WPUI.toast(e.message || 'บันทึกไม่สำเร็จ', 'error');
+      });
+    });
+  }
+
+  /* ---------------- สแกน QR จากมือถือคนขับ ---------------- */
+  function stopScanner() {
+    scan.open = false;
+    var s = scan.instance;
+    scan.instance = null;
+    if (!s) return;
+    function clear() { try { s.clear(); } catch (e) { /* ignore */ } }
+    try {
+      var p = s.stop();
+      if (p && p.then) p.then(clear, clear); else clear();
+    } catch (e) {
+      clear();
+    }
+  }
+
+  function lookup(code, onFail) {
+    if (scan.busy) return;
+    scan.busy = true;
+    WPAPI.call('quarry.lookup', { code: code }).then(function (v) {
+      scan.busy = false;
+      closeAllModals();
+      showLookup(v);
+    }).catch(function (e) {
+      scan.busy = false;
+      if (e.code === 'AUTH_REQUIRED') return;
+      WPUI.toast(e.message || 'ไม่พบคิวรถนี้', 'error');
+      if (onFail) onFail(e);
+    });
+  }
+
+  function openScan() {
+    scan.busy = false;
+    var m = WPUI.modal({
+      title: 'สแกน QR รับรถ',
+      html: '<div id="q-reader"></div>' +
+        '<div class="wp-help" id="q-scan-msg" style="font-size:.95rem;text-align:center;margin-top:.6rem">กำลังเปิดกล้อง...</div>' +
+        '<form id="q-manual" style="margin-top:1.1rem;border-top:1px solid var(--line);padding-top:1rem">' +
+        '<label class="wp-label" for="q-code">หรือพิมพ์รหัสออเดอร์</label>' +
+        '<div class="flex gap-2"><input class="wp-input" id="q-code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="WP-251129-AB2CD" style="min-height:52px;font-size:1.1rem;text-transform:uppercase">' +
+        '<button type="submit" class="wp-btn wp-btn-primary" style="min-height:52px">' + WPUI.icon('search') + ' ค้นหา</button></div>' +
+        '<div class="wp-help">รหัสอยู่บนบัตรคิวของคนขับ หรือในใบสั่งของ</div></form>',
+      onClose: stopScanner
+    });
+    scan.open = true;
+    var msg = m.body.querySelector('#q-scan-msg');
+    var input = m.body.querySelector('#q-code');
+    m.body.querySelector('#q-manual').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var match = input.value.trim().toUpperCase().match(CODE_RE);
+      if (!match) { WPUI.toast('รูปแบบรหัสไม่ถูกต้อง (เช่น WP-251129-AB2CD)', 'error'); input.focus(); return; }
+      lookup(match[0]);
+    });
+
+    function cameraFailed() {
+      if (!scan.open) return;
+      var box = m.body.querySelector('#q-reader');
+      if (box) box.style.display = 'none';
+      msg.innerHTML = '<span style="color:#B45309">⚠️ เปิดกล้องไม่ได้ — กรุณาอนุญาตการใช้กล้อง หรือพิมพ์รหัสออเดอร์ด้านล่าง</span>';
+      input.focus();
+    }
+    if (!scan.lib) {
+      scan.lib = loadScript('https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js').then(function () { return !!window.Html5Qrcode; }, function () { scan.lib = null; return false; });
+    }
+    scan.lib.then(function (ok) {
+      if (!scan.open) return;
+      if (!ok) { cameraFailed(); return; }
+      var inst;
+      try {
+        inst = new window.Html5Qrcode('q-reader');
+      } catch (e) { cameraFailed(); return; }
+      scan.instance = inst;
+      inst.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 230, height: 230 } }, function (decoded) {
+        var match = String(decoded || '').toUpperCase().match(CODE_RE);
+        if (!match) {
+          if (Date.now() - scan.lastBad > 2500) {
+            scan.lastBad = Date.now();
+            msg.innerHTML = '<span style="color:#B45309">QR นี้ไม่ใช่บัตรคิวของ W PAT</span>';
+          }
+          return;
+        }
+        msg.textContent = 'พบรหัส ' + match[0] + ' กำลังค้นหา...';
+        lookup(match[0], function () { msg.textContent = 'หันกล้องไปที่ QR บนมือถือคนขับ'; });
+      }, function () { /* ยังอ่านไม่ได้ในเฟรมนี้ */ }).then(function () {
+        if (!scan.open) { stopScanner(); return; }
+        msg.textContent = 'หันกล้องไปที่ QR บนมือถือคนขับ';
+      }).catch(function () {
+        scan.instance = null;
+        cameraFailed();
+      });
+    });
+  }
+
+  /** แสดงคิวที่ค้นพบจากการสแกน พร้อมปุ่มดำเนินการ */
+  function showLookup(v) {
+    st.lookup = v;
+    var actions = actionsHtml(v);
+    var info = '';
+    if (!actions) {
+      info = v.order_status === 'COMPLETED' || v.order_status === 'OUT_FOR_DELIVERY'
+        ? '<div class="wp-alert wp-alert-ok" style="margin-top:.9rem">✅ คิวนี้ชั่งน้ำหนักและปล่อยรถเรียบร้อยแล้ว</div>'
+        : '<div class="wp-alert wp-alert-warn" style="margin-top:.9rem">คิวนี้ยังดำเนินการไม่ได้ในขณะนี้</div>';
+    }
+    var m = WPUI.modal({
+      title: 'คิวรถ ' + v.tracking_code,
+      size: 'lg',
+      html: cardInner(v) + (actions ? '<div class="flex gap-2 flex-wrap" style="margin-top:1rem">' + actions + '</div>' : info)
+    });
+    m.body.addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-act]');
+      if (!b) return;
+      m.close();
+      doAct(b.getAttribute('data-act'), v);
+    });
+  }
+
+  /* ---------------- เริ่มต้น / ล็อกอิน ---------------- */
+  function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+
+  function start(user) {
+    st.user = user;
+    st.queue = null;
+    st.tab = 'today';
+    renderShell();
+    load(false);
+    stopTimer();
+    // รีเฟรชอัตโนมัติทุก 45 วินาที (ข้ามเมื่อมีหน้าต่างเปิดอยู่ หรือแท็บถูกซ่อน)
+    timer = setInterval(function () {
+      if (document.hidden || document.querySelector('.wp-backdrop')) return;
+      load(true);
+    }, 45000);
+  }
+
+  function showLogin() {
+    stopTimer();
+    closeAllModals();
+    st.user = null;
+    st.queue = null;
+    WPAuth.mountStaffLogin(app, {
+      title: 'ฝ่ายโรงโม่หิน', subtitle: 'คิวรถเข้ารับหิน', roles: ['QUARRY_STAFF'], demoUser: 'quarry01', onSuccess: start
+    });
+  }
+
+  window.addEventListener('wpat:auth-required', function () {
+    if (!st.user) return;
+    WPUI.toast('หมดเวลาการใช้งาน กรุณาเข้าสู่ระบบใหม่', 'error');
+    showLogin();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && st.user && !document.querySelector('.wp-backdrop')) load(true);
+  });
+
+  WPUI.loading(true);
+  WPAPI.ready().then(function () {
+    WPUI.loading(false);
+    var s = WPAuth.session();
+    if (s && s.user && s.user.role === 'QUARRY_STAFF') start(s.user); else showLogin();
+  }).catch(function (e) {
+    WPUI.loading(false);
+    WPUI.toast((e && e.message) || 'เริ่มระบบไม่สำเร็จ', 'error');
+    showLogin();
+  });
+})();
+</script>
+</body>
+</html>

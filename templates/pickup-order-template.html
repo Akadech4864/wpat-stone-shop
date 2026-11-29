@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<title>ใบสั่งของ {{DOC_NUMBER}}</title>
+<!--
+  แบบฟอร์ม: ใบสั่งของ (ให้คนขับรถถือเข้าโรงโม่) — อ้างอิงแบบฟอร์มจริงของ บริษัท ดับบลิว พัทธ์ จำกัด
+  ⚠️ เอกสารนี้ "ไม่แสดงราคา" โดยเจตนา: ระบบไม่ส่งข้อมูลราคา/ยอดเงินมาให้ Template นี้เลย
+-->
+<style>
+  @page { size: A4; margin: 14mm; }
+  body { font-family: 'Sarabun', 'TH Sarabun New', 'Tahoma', sans-serif; font-size: 11.5pt; color: #1E293B; margin: 0; line-height: 1.4; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { vertical-align: top; padding: 0; }
+  .co-th { font-size: 17pt; font-weight: bold; color: #0B234A; }
+  .co-en { font-size: 12.5pt; font-weight: bold; color: #0B234A; letter-spacing: .5px; }
+  .small { font-size: 9.5pt; color: #475569; }
+  .title { font-size: 20pt; font-weight: bold; color: #0B234A; text-align: right; }
+  .bar { border-bottom: 4px solid #EAB338; padding-bottom: 8px; }
+  .form td { border: 1px solid #94A3B8; padding: 8px 10px; }
+  .k { background: #F1F5F9; color: #334155; width: 19%; white-space: nowrap; font-weight: bold; }
+  .v { font-size: 12.5pt; }
+  .big { font-size: 16pt; font-weight: bold; color: #0B234A; }
+  .items th { background: #0B234A; color: #fff; padding: 7px; border: 1px solid #0B234A; }
+  .items td { border: 1px solid #94A3B8; padding: 8px; font-size: 13pt; }
+  .c { text-align: center; }
+  .r { text-align: right; }
+  .note { border: 1px dashed #94A3B8; padding: 8px 10px; background: #FFFBEB; }
+  .sign td { text-align: center; padding-top: 40px; width: 33.33%; }
+  .sign .ln { border-top: 1px solid #475569; margin: 0 18px 3px 18px; }
+</style>
+</head>
+<body>
+<!--COPY_START-->
+<table class="bar">
+  <tr>
+    <td style="width:84px"><!--IF:LOGO_DATA_URI--><img src="{{{LOGO_DATA_URI}}}" width="74" height="74" alt="logo"><!--ENDIF:LOGO_DATA_URI--></td>
+    <td>
+      <div class="co-th">{{COMPANY_NAME_TH}}</div>
+      <div class="co-en">{{COMPANY_NAME}}</div>
+      <div class="small">{{COMPANY_ADDRESS}}</div>
+      <div class="small">โทรศัพท์ {{COMPANY_PHONE}}</div>
+    </td>
+    <td style="width:200px">
+      <div class="title">ใบสั่งของ</div>
+      <table style="margin-top:6px">
+        <tr><td class="small r">เลขที่ &nbsp;</td><td><b>{{DOC_NUMBER}}</b></td></tr>
+        <tr><td class="small r">วันที่ &nbsp;</td><td>{{DOC_DATE}}</td></tr>
+      </table>
+    </td>
+  </tr>
+</table>
+
+<table class="form" style="margin-top:14px">
+  <tr><td class="k">ชื่อลูกค้า</td><td class="v" colspan="3"><b>{{CUSTOMER_NAME}}</b></td></tr>
+  <tr>
+    <td class="k">ทะเบียนรถ</td><td class="big" style="width:31%">{{TRUCK_PLATE}}</td>
+    <td class="k">พนักงานขับรถ</td><td class="v">{{DRIVER_NAME}} &nbsp; {{DRIVER_PHONE}}</td>
+  </tr>
+  <tr>
+    <td class="k">วันที่รับสินค้า</td><td class="v"><b>{{SCHEDULED_DATE}}</b><br>{{SCHEDULED_SLOT}}</td>
+    <td class="k">สถานที่รับ</td><td class="v"><b>{{PICKUP_PLACE}}</b><br><span class="small">{{QUARRY_ADDRESS}}</span></td>
+  </tr>
+</table>
+
+<table class="items" style="margin-top:12px">
+  <tr><th style="width:9%">ลำดับ</th><th style="width:13%">รหัส</th><th>สินค้า</th><th style="width:17%">จำนวน</th><th style="width:12%">หน่วย</th></tr>
+  {{{ITEM_ROWS_NOPRICE}}}
+</table>
+
+<table style="margin-top:14px">
+  <tr>
+    <td>
+      <div class="note">
+        <b>ข้อปฏิบัติในการเข้าโรงโม่</b><br>{{QUARRY_RULES}}<br>
+        <span class="small">เวลาทำการ: {{QUARRY_HOURS}} &nbsp; โทร {{QUARRY_PHONE}}</span>
+        <!--IF:NOTE--><br><span class="small">{{NOTE}}</span><!--ENDIF:NOTE-->
+      </div>
+    </td>
+    <td style="width:150px; text-align:center; padding-left:12px">
+      <!--IF:QR_DATA_URI--><img src="{{{QR_DATA_URI}}}" width="130" height="130" alt="QR"><br><!--ENDIF:QR_DATA_URI-->
+      <span class="small">รหัสออเดอร์</span><br><b style="font-size:12.5pt; color:#0B234A">{{ORDER_CODE}}</b>
+    </td>
+  </tr>
+</table>
+
+<table class="sign">
+  <tr>
+    <td><div class="ln"></div>ผู้สั่งของ</td>
+    <td><div class="ln"></div>พนักงานขับรถ</td>
+    <td><div class="ln"></div>ผู้อนุมัติ / {{COMPANY_NAME}}</td>
+  </tr>
+</table>
+<!--COPY_END-->
+</body>
+</html>

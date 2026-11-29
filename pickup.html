@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0B234A">
+<title>บัตรคิวรับหิน | W PAT CO.,LTD.</title>
+<link rel="icon" href="assets/logo-wpat-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="js/tailwind-config.js"></script>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/ui.js"></script>
+<script>
+/**
+ * pickup.html — บัตรคิว/ใบรับหินดิจิทัล สำหรับ "คนขับรถฝั่งลูกค้า"
+ * เปิดจากลิงก์ที่ลูกค้าแชร์ให้ทาง LINE (?code=WP-...&key=...) ไม่ต้องล็อกอิน
+ * หน้านี้ไม่มีข้อมูลราคา ยอดเงิน สลิป หรือใบเสร็จ (API pickup.* ไม่ส่งมาให้)
+ */
+(function () {
+  'use strict';
+  var app = document.getElementById('app');
+  var E = WPUI.esc;
+  var query = new URLSearchParams(location.search);
+  var code = String(query.get('code') || '').trim().toUpperCase();
+  var key = String(query.get('key') || '').trim();
+  var card = null;
+  var lastJson = '';
+  var qrLib = null;
+  var refreshing = false;
+
+  var css = document.createElement('style');
+  css.textContent =
+    '.pk-actions{position:fixed;left:0;right:0;bottom:0;z-index:35;background:#fff;border-top:1px solid var(--line);' +
+    'box-shadow:0 -6px 20px rgba(11,35,74,.12);padding:.75rem 1rem calc(.75rem + env(safe-area-inset-bottom))}' +
+    '.pk-actions .in{max-width:28rem;margin:0 auto;display:flex;flex-direction:column;gap:.6rem}' +
+    '.pk-actions .wp-btn{min-height:56px;font-size:1.08rem}' +
+    '.pk-has-actions #wp-toasts{bottom:170px}' +
+    '#pk-qr{display:inline-flex;align-items:center;justify-content:center;min-width:256px;min-height:256px;background:#fff;padding:12px;border-radius:18px;border:2px solid var(--line)}' +
+    '#pk-qr img,#pk-qr canvas{max-width:100%;height:auto}' +
+    '.pk-row{display:flex;align-items:baseline;justify-content:space-between;gap:.75rem;padding:.55rem 0;border-top:1px dashed var(--line)}' +
+    '.pk-row:first-child{border-top:0}';
+  document.head.appendChild(css);
+
+  function safeUrl(u) {
+    u = String(u || '');
+    return /^https?:\/\//i.test(u) ? u : '';
+  }
+  function telHref(p) {
+    var d = String(p || '').replace(/[^\d+]/g, '');
+    return d ? 'tel:' + d : '';
+  }
+  function hasVal(v) { return v !== '' && v !== null && v !== undefined; }
+
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onload = resolve;
+      s.onerror = function () { reject(new Error('โหลดสคริปต์ไม่สำเร็จ')); };
+      document.head.appendChild(s);
+    });
+  }
+  function loadQrLib() {
+    if (!qrLib) {
+      qrLib = loadScript('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js')
+        .then(function () { return !!window.QRCode; }, function () { return false; });
+    }
+    return qrLib;
+  }
+
+  /* ---------------- สถานะของบัตรคิว ---------------- */
+  function stateOf(c) {
+    if (c.order_status === 'COMPLETED' || c.order_status === 'OUT_FOR_DELIVERY') return 'done';
+    if (c.order_status === 'AT_QUARRY_LOADING') return c.pickup_status === 'LOADING' ? 'loading' : 'arrived';
+    if (c.pickup_status === 'DRIVER_EN_ROUTE') return 'enroute';
+    return 'ready';
+  }
+  var STATE_BADGE = {
+    ready: ['พร้อมรับหิน', 'navy'],
+    enroute: ['กำลังเดินทาง', 'blue'],
+    arrived: ['ถึงโรงโม่แล้ว', 'amber'],
+    loading: ['กำลังตักหิน', 'gold'],
+    done: ['รับหินเรียบร้อย', 'green']
+  };
+
+  function bannerHtml(c, state) {
+    if (state === 'done') {
+      return '<div class="wp-alert wp-alert-ok" style="margin-bottom:1rem;padding:1rem">' +
+        '<div class="font-display" style="font-size:1.3rem;font-weight:600">✅ รับหินเรียบร้อย</div>' +
+        (hasVal(c.weighbridge_weight) ? '<div style="margin-top:.35rem;font-size:1.05rem">น้ำหนักสุทธิ <b class="num" style="font-size:1.35rem">' +
+          E(WPUI.qty(c.weighbridge_weight)) + '</b> ตัน</div>' : '') +
+        (c.completed_at ? '<div style="font-size:.92rem;margin-top:.15rem">เวลาออกจากโรงโม่: ' + E(WPUI.thaiDate(c.completed_at, true)) + '</div>' : '') +
+        '<div style="font-size:.92rem;margin-top:.35rem">คลุมผ้าใบให้เรียบร้อย ขับขี่ปลอดภัยครับ 🙏</div></div>';
+    }
+    if (state === 'loading') {
+      return '<div class="wp-alert wp-alert-ok" style="margin-bottom:1rem;padding:1rem">' +
+        '<div class="font-display" style="font-size:1.2rem;font-weight:600">⛏️ กำลังตักหิน</div>' +
+        (c.arrived_at ? '<div style="font-size:.92rem;margin-top:.2rem">เข้าโรงโม่เมื่อ ' + E(WPUI.thaiDate(c.arrived_at, true)) + '</div>' : '') +
+        '<div style="font-size:.92rem;margin-top:.2rem">เมื่อตักเสร็จ เจ้าหน้าที่จะชั่งน้ำหนักและปล่อยรถ</div></div>';
+    }
+    if (state === 'arrived') {
+      return '<div class="wp-alert wp-alert-ok" style="margin-bottom:1rem;padding:1rem">' +
+        '<div class="font-display" style="font-size:1.2rem;font-weight:600">✅ เช็กอินแล้ว รอเจ้าหน้าที่เรียกเข้าตักหิน</div>' +
+        (c.arrived_at ? '<div style="font-size:.92rem;margin-top:.2rem">เวลาเช็กอิน: ' + E(WPUI.thaiDate(c.arrived_at, true)) + '</div>' : '') +
+        '<div style="font-size:.92rem;margin-top:.2rem">เตรียม QR ด้านล่างให้เจ้าหน้าที่สแกน</div></div>';
+    }
+    if (state === 'enroute') {
+      return '<div class="wp-alert wp-alert-info" style="margin-bottom:1rem;padding:.9rem 1rem">' +
+        '<b>🚚 แจ้งโรงโม่แล้วว่ากำลังเดินทาง</b>' +
+        '<div style="font-size:.92rem;margin-top:.2rem">เมื่อถึงหน้าโรงโม่ กดปุ่ม “ถึงหน้าโรงโม่แล้ว” ด้านล่าง</div></div>';
+    }
+    return '<div class="wp-alert wp-alert-info" style="margin-bottom:1rem;padding:.9rem 1rem">' +
+      'แสดงบัตรคิวนี้ต่อเจ้าหน้าที่หน้าโรงโม่เพื่อเข้ารับหิน</div>';
+  }
+
+  function quarryHtml(c) {
+    var q = c.quarry || {};
+    var rules = String(q.truck_rules || '').split('•').map(function (s) { return s.trim(); }).filter(Boolean);
+    var tel = telHref(q.contact_phone);
+    var maps = safeUrl(WPUI.mapsUrl(q));
+    var pdf = c.pickup_order ? safeUrl(c.pickup_order.url) : '';
+    return '<div style="padding:1.1rem">' +
+      '<div class="wp-muted" style="font-size:.82rem">สถานที่รับหิน</div>' +
+      '<div class="font-display" style="font-size:1.25rem;font-weight:600;color:var(--navy);line-height:1.3">' + E(q.name || '-') + '</div>' +
+      (q.address ? '<div style="margin-top:.25rem">' + WPUI.icon('map') + ' ' + E(q.address) + '</div>' : '') +
+      (q.operating_hours ? '<div style="margin-top:.25rem">' + WPUI.icon('clock') + ' ' + E(q.operating_hours) + '</div>' : '') +
+      (tel ? '<div style="margin-top:.25rem">' + WPUI.icon('phone') + ' <a href="' + E(tel) + '" style="color:var(--navy);font-weight:600;text-decoration:underline">' + E(q.contact_phone) + '</a></div>' : '') +
+      (maps ? '<a class="wp-btn wp-btn-primary wp-btn-lg wp-btn-block" style="margin-top:.9rem" target="_blank" rel="noopener" href="' + E(maps) + '">' +
+        WPUI.icon('nav') + ' นำทางไป Google Maps</a>' : '') +
+      (pdf ? '<a class="wp-btn wp-btn-outline wp-btn-lg wp-btn-block" style="margin-top:.6rem" target="_blank" rel="noopener" href="' + E(pdf) + '">' +
+        WPUI.icon('doc') + ' เปิดใบสั่งของ PDF' +
+        (c.pickup_order.doc_number ? ' <span class="wp-muted num" style="font-weight:400;font-size:.85rem">' + E(c.pickup_order.doc_number) + '</span>' : '') + '</a>' : '') +
+      (rules.length ? '<div style="margin-top:1rem;background:#FFFBEB;border:1px solid #FDE68A;border-radius:.9rem;padding:.8rem .9rem">' +
+        '<div class="font-display" style="font-weight:600;color:#92400E">⚠️ กฎการเข้าโรงโม่</div>' +
+        '<ul style="margin:.4rem 0 0;padding-left:1.2rem;list-style:disc;color:#78350F">' +
+        rules.map(function (r) { return '<li style="margin:.15rem 0">' + E(r) + '</li>'; }).join('') + '</ul></div>' : '') +
+      '</div>';
+  }
+
+  function render(c) {
+    var json = JSON.stringify(c);
+    if (json === lastJson) return;
+    lastJson = json;
+    card = c;
+    var state = stateOf(c);
+    var badge = STATE_BADGE[state];
+    var showEnRoute = !!c.can_en_route;
+    var showArrive = !!c.can_arrive;
+    var hasActions = showEnRoute || showArrive;
+    document.body.classList.toggle('pk-has-actions', hasActions);
+
+    var schedule = c.scheduled_date
+      ? 'วัน' + WPUI.thaiDayName(c.scheduled_date) + 'ที่ ' + WPUI.thaiDate(c.scheduled_date) : '-';
+
+    app.innerHTML =
+      WPUI.topbar({
+        title: 'บัตรคิวรับหิน', subtitle: 'W PAT CO.,LTD.', home: '#',
+        actions: '<button type="button" class="wp-btn wp-btn-ghost" id="pk-refresh" aria-label="รีเฟรช" style="min-width:48px;min-height:48px;padding:.4rem">' + WPUI.icon('refresh') + '</button>'
+      }) +
+      '<main class="max-w-md mx-auto px-4 pt-4" style="padding-bottom:' + (hasActions ? (showEnRoute && showArrive ? '190px' : '120px') : '2.5rem') + '">' +
+      bannerHtml(c, state) +
+      '<section class="wp-ticket">' +
+      '<div class="wp-ticket-head"><div class="flex items-start justify-between gap-3">' +
+      '<div style="min-width:0"><div style="font-size:.8rem;color:#CBD5E1">รหัสออเดอร์</div>' +
+      '<div class="font-display num" style="font-size:1.5rem;font-weight:600;letter-spacing:.03em;line-height:1.2">' + E(c.tracking_code) + '</div></div>' +
+      '<span class="wp-badge wp-badge-' + badge[1] + '" style="font-size:.9rem;padding:.3rem .75rem;flex:none">' + E(badge[0]) + '</span>' +
+      '</div></div>' +
+
+      '<div style="padding:1.1rem 1rem .4rem;text-align:center">' +
+      '<div id="pk-qr"><div class="wp-spinner"></div></div>' +
+      '<div class="font-display" style="margin-top:.6rem;font-weight:500;color:var(--navy)">ยื่น QR นี้ให้เจ้าหน้าที่หน้าโรงโม่สแกน</div>' +
+      '</div>' +
+
+      '<div style="padding:.6rem 1.1rem 1rem">' +
+      '<div style="text-align:center;margin-bottom:.9rem">' +
+      '<div class="wp-muted" style="font-size:.82rem;margin-bottom:.2rem">ทะเบียนรถ</div>' +
+      '<span class="wp-plate" style="font-size:1.5rem;padding:.2rem 1rem">' + E(c.truck_plate || '-') + '</span></div>' +
+      '<dl class="wp-kv" style="font-size:1.02rem">' +
+      '<dt>ลูกค้า</dt><dd>' + E(c.customer_name || '-') + '</dd>' +
+      (c.driver_name ? '<dt>คนขับ</dt><dd>' + E(c.driver_name) + '</dd>' : '') +
+      '<dt>นัดรับ</dt><dd>' + E(schedule) +
+      (c.scheduled_time_slot ? '<div class="font-display num" style="font-size:1.2rem;font-weight:600;color:var(--navy)">' + E(c.scheduled_time_slot) + ' น.</div>' : '') + '</dd>' +
+      '</dl>' +
+      '<div style="margin-top:.9rem;background:var(--navy-50);border-radius:.9rem;padding:.5rem .9rem">' +
+      '<div class="wp-muted" style="font-size:.82rem;padding-top:.3rem">รายการหินที่รับ</div>' +
+      (c.items || []).map(function (it) {
+        return '<div class="pk-row"><span style="font-size:1.15rem;font-weight:600">' + E(it.product_name) +
+          (it.size_spec ? '<span class="wp-muted" style="display:block;font-size:.85rem;font-weight:400">' + E(it.size_spec) + '</span>' : '') + '</span>' +
+          '<span class="font-display num" style="font-size:1.45rem;font-weight:700;color:var(--navy);white-space:nowrap">' +
+          E(WPUI.qty(it.quantity)) + ' <span style="font-size:1rem;font-weight:500">' + E(it.unit) + '</span></span></div>';
+      }).join('') +
+      '</div></div>' +
+
+      '<div class="wp-ticket-cut"></div>' +
+      quarryHtml(c) +
+      '</section>' +
+      '<p class="wp-muted" style="text-align:center;font-size:.8rem;margin:1rem 0 0">หน้านี้อัปเดตสถานะอัตโนมัติทุก 30 วินาที</p>' +
+      '</main>' +
+
+      (hasActions ? '<div class="pk-actions no-print"><div class="in">' +
+        (showArrive ? '<button type="button" class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block" id="pk-arrive">📍 ถึงหน้าโรงโม่แล้ว</button>' : '') +
+        (showEnRoute ? '<button type="button" class="wp-btn wp-btn-outline wp-btn-block" id="pk-enroute">🚚 กำลังเดินทางไปโรงโม่</button>' : '') +
+        '</div></div>' : '');
+
+    var refreshBtn = document.getElementById('pk-refresh');
+    if (refreshBtn) refreshBtn.addEventListener('click', function () { refresh(false); });
+    var arriveBtn = document.getElementById('pk-arrive');
+    if (arriveBtn) {
+      arriveBtn.addEventListener('click', function () {
+        act('pickup.arrive', arriveBtn, {
+          title: 'ถึงหน้าโรงโม่แล้ว?',
+          message: 'ระบบจะแจ้งเจ้าหน้าที่โรงโม่และลูกค้าว่ารถทะเบียน ' + (c.truck_plate || '-') + ' มาถึงแล้ว\nกดยืนยันเมื่อรถอยู่หน้าโรงโม่จริงเท่านั้น',
+          okText: 'ยืนยัน ถึงแล้ว'
+        }, 'เช็กอินเรียบร้อย รอเจ้าหน้าที่เรียกเข้าตักหิน');
+      });
+    }
+    var enRouteBtn = document.getElementById('pk-enroute');
+    if (enRouteBtn) {
+      enRouteBtn.addEventListener('click', function () {
+        act('pickup.enRoute', enRouteBtn, {
+          title: 'กำลังเดินทางไปโรงโม่?',
+          message: 'ระบบจะแจ้งโรงโม่ล่วงหน้าว่ารถกำลังเดินทางมารับหิน',
+          okText: 'ยืนยัน ออกเดินทาง'
+        }, 'แจ้งโรงโม่แล้วว่ากำลังเดินทาง');
+      });
+    }
+    drawQr(c.qr_text || c.tracking_code);
+  }
+
+  function drawQr(text) {
+    var box = document.getElementById('pk-qr');
+    if (!box) return;
+    function fallback() {
+      box.innerHTML = '<div class="font-display num" style="font-size:2rem;font-weight:700;color:#0B234A;letter-spacing:.04em;word-break:break-all;line-height:1.25;padding:1rem .5rem">' +
+        E(text) + '</div>';
+    }
+    loadQrLib().then(function (ok) {
+      if (!document.body.contains(box)) return;
+      if (!ok) { fallback(); return; }
+      try {
+        box.innerHTML = '';
+        new window.QRCode(box, {
+          text: String(text), width: 232, height: 232, colorDark: '#000000', colorLight: '#ffffff',
+          correctLevel: window.QRCode.CorrectLevel.M
+        });
+      } catch (e) {
+        fallback();
+      }
+    });
+  }
+
+  /* ---------------- หน้าแจ้งข้อผิดพลาด ---------------- */
+  function errorPage(title, message, canRetry) {
+    lastJson = '';
+    document.body.classList.remove('pk-has-actions');
+    app.innerHTML =
+      WPUI.topbar({ title: 'บัตรคิวรับหิน', subtitle: 'W PAT CO.,LTD.', home: '#' }) +
+      '<main class="max-w-md mx-auto px-4 py-10">' +
+      '<div class="wp-card wp-card-pad" style="text-align:center;padding:2rem 1.25rem;border-top:5px solid var(--gold)">' +
+      '<div style="font-size:3.2rem;line-height:1">🔗</div>' +
+      '<h1 class="font-display" style="font-size:1.3rem;font-weight:600;color:var(--navy);margin:.8rem 0 .4rem">' + E(title) + '</h1>' +
+      '<p style="margin:0;font-size:1.02rem">' + E(message) + '</p>' +
+      '<div class="wp-alert wp-alert-info" style="margin-top:1.2rem;text-align:left">' +
+      '<b>ต้องทำอย่างไร?</b><br>ติดต่อผู้สั่งซื้อ (ลูกค้า) ให้กดปุ่ม “แชร์ลิงก์รับหินให้คนขับรถ” แล้วส่งลิงก์ใหม่ให้ทาง LINE อีกครั้ง</div>' +
+      (canRetry ? '<button type="button" class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block" style="margin-top:1.2rem" id="pk-retry">' +
+        WPUI.icon('refresh') + ' ลองใหม่อีกครั้ง</button>' : '') +
+      '</div></main>';
+    var retry = document.getElementById('pk-retry');
+    if (retry) retry.addEventListener('click', function () { first(); });
+  }
+
+  /* ---------------- เรียก API ---------------- */
+  function refresh(silent) {
+    if (refreshing) return;
+    refreshing = true;
+    var btn = document.getElementById('pk-refresh');
+    if (btn && !silent) btn.disabled = true;
+    WPAPI.call('pickup.get', { code: code, key: key }, { noToken: true }).then(function (c) {
+      render(c);
+      if (!silent) WPUI.toast('อัปเดตสถานะล่าสุดแล้ว', 'ok');
+    }).catch(function (e) {
+      if (!silent) WPUI.toast(e.message || 'โหลดข้อมูลไม่สำเร็จ', 'error');
+    }).then(function () {
+      refreshing = false;
+      var b = document.getElementById('pk-refresh');
+      if (b) b.disabled = false;
+    });
+  }
+
+  function act(action, btn, confirmOpts, okMessage) {
+    WPUI.confirm(confirmOpts).then(function (yes) {
+      if (!yes) return;
+      WPUI.busy(btn, WPAPI.call(action, { code: code, key: key }, { noToken: true })).then(function (c) {
+        render(c);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        WPUI.toast(okMessage, 'ok');
+      }).catch(function (e) {
+        WPUI.toast(e.message || 'ทำรายการไม่สำเร็จ', 'error');
+        refresh(true);
+      });
+    });
+  }
+
+  function first() {
+    if (!code || !key) {
+      WPUI.loading(false);
+      errorPage('ลิงก์ไม่ครบถ้วน', 'ลิงก์บัตรคิวนี้ไม่สมบูรณ์ อาจคัดลอกมาไม่ครบ', false);
+      return;
+    }
+    WPUI.loading(true, 'กำลังเปิดบัตรคิว...');
+    WPAPI.ready().then(function () {
+      return WPAPI.call('pickup.get', { code: code, key: key }, { noToken: true });
+    }).then(function (c) {
+      WPUI.loading(false);
+      render(c);
+    }).catch(function (e) {
+      WPUI.loading(false);
+      var network = e && e.code === 'NETWORK';
+      errorPage(network ? 'เชื่อมต่อระบบไม่ได้' : 'เปิดบัตรคิวไม่ได้',
+        (e && e.message) || 'ลิงก์รับหินไม่ถูกต้องหรือถูกยกเลิกแล้ว', network || !(e && e.code));
+    });
+  }
+
+  // รีเฟรชอัตโนมัติทุก 30 วินาที (ข้ามเมื่อมีหน้าต่างยืนยันเปิดอยู่ หรือแท็บถูกซ่อน)
+  setInterval(function () {
+    if (!card || document.hidden || document.querySelector('.wp-backdrop')) return;
+    refresh(true);
+  }, 30000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && card && !document.querySelector('.wp-backdrop')) refresh(true);
+  });
+
+  first();
+})();
+</script>
+</body>
+</html>

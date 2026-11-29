@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>ตัวอย่างไฟล์ (โหมดเดโม) | W PAT CO.,LTD.</title>
+<link rel="icon" href="assets/logo-wpat-192.png">
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  html, body { height: 100%; margin: 0; font-family: 'Sarabun', sans-serif; background: #475569; }
+  .bar { background: #0B234A; color: #fff; padding: .55rem 1rem; display: flex; gap: .75rem; align-items: center; border-bottom: 3px solid #EAB338; font-size: .9rem; }
+  .bar b { font-family: 'Prompt', sans-serif; font-weight: 500; }
+  .bar span { color: #CBD5E1; flex: 1; }
+  .bar button { background: #EAB338; border: 0; border-radius: .6rem; padding: .4rem .9rem; font-family: 'Prompt', sans-serif; cursor: pointer; color: #071833; }
+  #view { height: calc(100% - 50px); }
+  iframe { display: block; width: min(100%, 860px); height: 100%; margin: 0 auto; border: 0; background: #fff; }
+  .img { text-align: center; padding: 1rem; }
+  .img img { max-width: 100%; max-height: 85vh; background: #fff; border-radius: .5rem; }
+  .msg { color: #fff; text-align: center; padding: 3rem 1rem; }
+  @media print { .bar { display: none; } iframe { height: 100%; } }
+</style>
+</head>
+<body>
+<!-- หน้านี้ใช้เฉพาะ "โหมดเดโม": แสดงไฟล์ที่ระบบจริงจะเก็บเป็น PDF/รูป บน Google Drive -->
+<div class="bar"><b>🧪 ตัวอย่างไฟล์ (โหมดเดโม)</b><span id="name">ในระบบจริง ไฟล์นี้จะเป็น PDF/รูปภาพบน Google Drive</span><button id="print" hidden>พิมพ์ / บันทึก PDF</button></div>
+<div id="view"></div>
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script>
+(function () {
+  var view = document.getElementById('view');
+  var id = new URLSearchParams(location.search).get('id') || '';
+  function msg(t) { view.innerHTML = ''; var d = document.createElement('div'); d.className = 'msg'; d.textContent = t; view.appendChild(d); }
+  if (!window.WPAPI || !WPAPI.isDemo) { msg('หน้านี้ใช้ได้เฉพาะโหมดเดโม'); return; }
+  WPAPI.ready().then(function () {
+    var f = window.WPAT_DEMO.file(id);
+    if (!f || !f.meta || !f.content) { msg('ไม่พบไฟล์นี้ในข้อมูลเดโม (อาจถูกรีเซ็ตไปแล้ว)'); return; }
+    document.getElementById('name').textContent = f.meta.name + ' — ในระบบจริงจะเป็นไฟล์บน Google Drive';
+    if (f.meta.html) {
+      var frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-same-origin allow-modals');
+      frame.srcdoc = f.content;
+      view.appendChild(frame);
+      var btn = document.getElementById('print');
+      btn.hidden = false;
+      btn.addEventListener('click', function () { frame.contentWindow.focus(); frame.contentWindow.print(); });
+    } else if (/^data:image\//.test(f.content)) {
+      var wrap = document.createElement('div');
+      wrap.className = 'img';
+      var img = document.createElement('img');
+      img.src = f.content;
+      img.alt = f.meta.name;
+      wrap.appendChild(img);
+      view.appendChild(wrap);
+    } else {
+      msg('ไม่สามารถแสดงตัวอย่างไฟล์ชนิดนี้ได้');
+    }
+  }, function () { msg('โหลดข้อมูลเดโมไม่สำเร็จ'); });
+})();
+</script>
+</body>
+</html>

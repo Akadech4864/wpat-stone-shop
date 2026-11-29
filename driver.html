@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0B234A">
+<title>พนักงานขับรถของร้าน — งานจัดส่งหิน | W PAT CO.,LTD.</title>
+<link rel="icon" href="assets/logo-wpat-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="js/tailwind-config.js"></script>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/ui.js"></script>
+<script>
+/**
+ * driver.html — (Future-Ready Module) หน้าพนักงานขับรถส่งหินของร้าน
+ * ใช้งานได้เมื่อแอดมินเปิดสวิตช์ ENABLE_STORE_DELIVERY = TRUE เท่านั้น
+ * เห็นเฉพาะงานจัดส่งที่ได้รับมอบหมาย — ไม่มีราคาขาย ใบเสร็จ หรือยอดขายร้าน
+ * อัปโหลดรูปส่งมอบหน้างาน (POD) → ทริกเกอร์ปิดงานอัตโนมัติ (ON_DELIVERY_POD_UPLOADED)
+ */
+(function () {
+  'use strict';
+  var app = document.getElementById('app');
+  var E = WPUI.esc;
+  WPAuth.useRealm('staff');
+
+  var st = { user: null, jobs: null, loading: false };
+
+  var css = document.createElement('style');
+  css.textContent =
+    '.d-top{min-width:48px;min-height:48px}' +
+    '.d-step{position:relative;padding:.1rem 0 .9rem 2.6rem}' +
+    '.d-step::before{content:"";position:absolute;left:15px;top:34px;bottom:0;width:2px;background:var(--line)}' +
+    '.d-step:last-child{padding-bottom:0}.d-step:last-child::before{display:none}' +
+    '.d-step-no{position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--navy);color:#fff;' +
+    'display:flex;align-items:center;justify-content:center;font-family:Prompt,sans-serif;font-weight:600}' +
+    '.d-step.gold .d-step-no{background:var(--gold);color:var(--navy-900)}' +
+    '.d-btn{min-height:52px;font-size:1.02rem}' +
+    '.d-photo-preview{margin-top:.6rem;width:100%;max-height:280px;object-fit:contain;border-radius:.8rem;border:1px solid var(--line);background:#F1F5F9}';
+  document.head.appendChild(css);
+
+  function safeUrl(u) { u = String(u || ''); return /^https?:\/\//i.test(u) ? u : ''; }
+  function telHref(p) { var d = String(p || '').replace(/[^\d+]/g, ''); return d ? 'tel:' + d : ''; }
+  function hasVal(v) { return v !== '' && v !== null && v !== undefined; }
+  function siteMapUrl(latLng) {
+    var s = String(latLng || '').replace(/\s/g, '');
+    return /^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(s) ? 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(s) : '';
+  }
+  function closeAllModals() { WPUI.qsa('.wp-backdrop').forEach(function (m) { m.remove(); }); }
+
+  /* ---------------- หน้าจอ "ยังไม่เปิดให้บริการ" ---------------- */
+  function disabledScreen() {
+    var cfg = window.WPAT_CONFIG || {};
+    app.innerHTML =
+      '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.25rem;background:linear-gradient(160deg,#071833,#0B234A 55%,#12356B)">' +
+      '<div class="wp-card" style="width:100%;max-width:440px;padding:1.8rem 1.4rem;text-align:center;border-top:5px solid #EAB338">' +
+      '<img src="' + E(cfg.LOGO || 'assets/logo-wpat.png') + '" alt="W PAT CO.,LTD." style="width:96px;height:96px;object-fit:contain;margin:0 auto .6rem">' +
+      '<div style="font-size:2.6rem;line-height:1">🚚</div>' +
+      '<h1 class="font-display" style="font-size:1.25rem;font-weight:600;color:#0B234A;margin:.6rem 0 .5rem">โมดูลจัดส่งโดยรถของร้านยังไม่เปิดให้บริการ</h1>' +
+      '<p style="margin:0">ขณะนี้ลูกค้านำรถมารับหินที่โรงโม่เองเท่านั้น หน้านี้เตรียมไว้สำหรับพนักงานขับรถของร้านเมื่อเปิดบริการจัดส่งถึงหน้างานในอนาคต</p>' +
+      '<div class="wp-alert wp-alert-info" style="text-align:left;margin-top:1.1rem;font-size:.9rem">' +
+      '<b>สำหรับผู้ดูแลระบบ</b><br>เปิดใช้งานได้ที่หน้าแอดมิน &gt; ตั้งค่า &gt; Feature Flags โดยเปิดสวิตช์ ' +
+      '<code style="background:#fff;border:1px solid #C7D6EC;border-radius:.35rem;padding:0 .3rem">ENABLE_STORE_DELIVERY</code> ' +
+      'แล้วสร้างบัญชีผู้ใช้บทบาท “คนขับรถของร้าน”</div>' +
+      '<a class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block" style="margin-top:1.2rem" href="index.html">' + WPUI.icon('home') + ' กลับหน้าหลัก</a>' +
+      '</div></div>';
+  }
+
+  function fatalScreen(message) {
+    app.innerHTML =
+      WPUI.topbar({ title: 'พนักงานขับรถของร้าน', subtitle: 'งานจัดส่งหิน', home: 'driver.html' }) +
+      '<main class="max-w-md mx-auto px-4 py-10"><div class="wp-card">' + WPUI.empty('⚠️', 'เชื่อมต่อระบบไม่สำเร็จ', message || '') +
+      '<div style="text-align:center;padding-bottom:1.4rem"><button type="button" class="wp-btn wp-btn-primary d-btn" id="d-retry">' +
+      WPUI.icon('refresh') + ' ลองใหม่</button></div></div></main>';
+    document.getElementById('d-retry').addEventListener('click', boot);
+  }
+
+  /* ---------------- การ์ดงานจัดส่ง ---------------- */
+  function jobHtml(j) {
+    var done = j.order_status === 'COMPLETED';
+    var canPod = j.order_status === 'OUT_FOR_DELIVERY';
+    var q = j.quarry || {};
+    var quarryMap = safeUrl(WPUI.mapsUrl(q));
+    var pdf = j.pickup_order ? safeUrl(j.pickup_order.url) : '';
+    var siteMap = siteMapUrl(j.delivery_lat_lng);
+    var tel = telHref(j.receiver_phone);
+    var pod = safeUrl(j.pod_url);
+    var badge = done ? '<span class="wp-badge wp-badge-green" style="font-size:.85rem;padding:.25rem .7rem">ส่งมอบแล้ว</span>'
+      : WPUI.statusBadge(j.order_status, j.order_status === 'PICKUP_ISSUED' ? 'รอเข้ารับหินที่โรงโม่' : undefined);
+    var schedule = j.scheduled_date ? 'วัน' + WPUI.thaiDayName(j.scheduled_date) + ' ' + WPUI.thaiDate(j.scheduled_date) : '';
+
+    return '<article class="wp-card wp-card-pad" style="border-left:6px solid ' + (done ? '#94A3B8' : (canPod ? 'var(--gold)' : 'var(--navy)')) + ';' + (done ? 'opacity:.72' : '') + '">' +
+      '<div class="flex items-start justify-between gap-3">' +
+      '<div style="min-width:0"><div class="wp-muted" style="font-size:.8rem">รหัสออเดอร์</div>' +
+      '<div class="font-display num" style="font-size:1.2rem;font-weight:600;color:var(--navy)">' + E(j.tracking_code) + '</div></div>' + badge + '</div>' +
+      '<div style="margin-top:.5rem">' + WPUI.icon('clock') + ' ' + E(schedule) +
+      (j.scheduled_time_slot ? ' <b class="num">' + E(j.scheduled_time_slot) + ' น.</b>' : '') + '</div>' +
+      '<div style="margin-top:.5rem;background:var(--navy-50);border-radius:.8rem;padding:.6rem .8rem">' +
+      '<div class="wp-muted" style="font-size:.8rem">รายการหิน</div>' +
+      '<div style="font-size:1.15rem;font-weight:600">' + E(j.items_text || '-') + '</div>' +
+      (hasVal(j.weighbridge_weight) ? '<div style="margin-top:.2rem">น้ำหนักสุทธิ <b class="num" style="font-size:1.1rem;color:var(--navy)">' + E(WPUI.qty(j.weighbridge_weight)) + '</b> ตัน</div>' : '') +
+      '</div>' +
+
+      '<div style="margin-top:1rem">' +
+      '<div class="d-step"><span class="d-step-no">1</span>' +
+      '<div class="font-display" style="font-weight:600;color:var(--navy)">รับหินที่โรงโม่</div>' +
+      '<div style="font-size:1.02rem">' + E(q.name || '-') + '</div>' +
+      (q.address ? '<div class="wp-muted" style="font-size:.9rem">' + E(q.address) + '</div>' : '') +
+      ((quarryMap || pdf) ? '<div class="flex gap-2 flex-wrap" style="margin-top:.5rem">' +
+        (quarryMap ? '<a class="wp-btn wp-btn-outline" style="min-height:48px" target="_blank" rel="noopener" href="' + E(quarryMap) + '">' + WPUI.icon('nav') + ' นำทางไปโรงโม่</a>' : '') +
+        (pdf ? '<a class="wp-btn wp-btn-outline" style="min-height:48px" target="_blank" rel="noopener" href="' + E(pdf) + '">' + WPUI.icon('doc') + ' ใบสั่งของ PDF</a>' : '') +
+        '</div>' : '') +
+      '</div>' +
+      '<div class="d-step gold"><span class="d-step-no">2</span>' +
+      '<div class="font-display" style="font-weight:600;color:var(--navy)">ส่งที่หน้างาน</div>' +
+      '<div style="font-size:1.02rem">' + E(j.delivery_address || '-') + '</div>' +
+      '<div style="margin-top:.25rem">' + WPUI.icon('user') + ' ผู้รับ: <b>' + E(j.receiver_name || '-') + '</b>' +
+      (j.company_name ? ' <span class="wp-muted">(' + E(j.company_name) + ')</span>' : '') + '</div>' +
+      ((siteMap || tel) ? '<div class="flex gap-2 flex-wrap" style="margin-top:.5rem">' +
+        (siteMap ? '<a class="wp-btn wp-btn-primary" style="min-height:48px" target="_blank" rel="noopener" href="' + E(siteMap) + '">' + WPUI.icon('nav') + ' นำทางไปหน้างาน</a>' : '') +
+        (tel ? '<a class="wp-btn wp-btn-outline" style="min-height:48px" href="' + E(tel) + '">' + WPUI.icon('phone') + ' ' + E(j.receiver_phone) + '</a>' : '') +
+        '</div>' : '') +
+      '</div></div>' +
+
+      (canPod ? '<button type="button" class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block" style="margin-top:1rem;min-height:58px" data-pod="' + E(j.order_id) + '">📸 อัปโหลดรูปส่งมอบ (POD)</button>' : '') +
+      (!done && !canPod ? '<div class="wp-alert wp-alert-info" style="margin-top:1rem;font-size:.92rem">' +
+        (j.order_status === 'AT_QUARRY_LOADING' ? 'กำลังตักหิน — เมื่อโรงโม่ชั่งน้ำหนักเสร็จ จะกดอัปโหลดรูปส่งมอบได้' : 'นำรถเข้ารับหินที่โรงโม่ตามเวลานัด แล้วแสดงใบสั่งของต่อเจ้าหน้าที่') + '</div>' : '') +
+      (done ? '<div class="flex items-center gap-2 flex-wrap" style="margin-top:.9rem">' +
+        '<span style="color:#166534;font-weight:600">✅ ส่งมอบแล้ว' + (j.completed_at ? ' • ' + E(WPUI.thaiDate(j.completed_at, true)) : '') + '</span>' +
+        (pod ? '<a class="wp-btn wp-btn-outline wp-btn-sm" style="min-height:44px" target="_blank" rel="noopener" href="' + E(pod) + '">' + WPUI.icon('camera') + ' ดูรูปส่งมอบ</a>' : '') +
+        '</div>' : '') +
+      '</article>';
+  }
+
+  function renderShell() {
+    var u = st.user || {};
+    app.innerHTML =
+      WPUI.topbar({
+        title: 'งานจัดส่งของฉัน', subtitle: (u.full_name ? u.full_name + ' • ' : '') + 'พนักงานขับรถของร้าน', home: 'driver.html',
+        actions:
+          '<button type="button" class="wp-btn wp-btn-ghost d-top" id="d-refresh" aria-label="รีเฟรช">' + WPUI.icon('refresh') + '<span class="hidden sm:inline">รีเฟรช</span></button>' +
+          '<button type="button" class="wp-btn wp-btn-ghost d-top" id="d-logout" aria-label="ออกจากระบบ">' + WPUI.icon('logout') + '<span class="hidden sm:inline">ออกจากระบบ</span></button>'
+      }) +
+      '<main class="max-w-2xl mx-auto px-3 sm:px-4 py-4" style="padding-bottom:3rem">' +
+      '<div id="d-list" style="display:flex;flex-direction:column;gap:.9rem"></div></main>';
+    document.getElementById('d-refresh').addEventListener('click', function () {
+      load(false).then(function (ok) { if (ok) WPUI.toast('อัปเดตงานล่าสุดแล้ว', 'ok'); });
+    });
+    document.getElementById('d-logout').addEventListener('click', function () {
+      WPUI.confirm({ title: 'ออกจากระบบ', message: 'ต้องการออกจากระบบใช่หรือไม่?', okText: 'ออกจากระบบ' }).then(function (yes) {
+        if (!yes) return;
+        WPAuth.logout().then(showLogin);
+      });
+    });
+    document.getElementById('d-list').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-retry]')) { load(false); return; }
+      var b = ev.target.closest('[data-pod]');
+      if (!b) return;
+      var id = b.getAttribute('data-pod');
+      var job = (st.jobs || []).filter(function (j) { return String(j.order_id) === String(id); })[0];
+      if (job) openPod(job);
+    });
+    renderJobs();
+  }
+
+  function renderJobs() {
+    var listEl = document.getElementById('d-list');
+    if (!listEl) return;
+    if (!st.jobs) {
+      listEl.innerHTML = '<div class="wp-skeleton" style="height:220px"></div><div class="wp-skeleton" style="height:220px"></div>';
+      return;
+    }
+    if (!st.jobs.length) {
+      listEl.innerHTML = '<div class="wp-card">' + WPUI.empty('🚚', 'ยังไม่มีงานจัดส่งที่ได้รับมอบหมาย', 'เมื่อแอดมินมอบหมายงาน รายการจะขึ้นที่นี่') + '</div>';
+      return;
+    }
+    var active = st.jobs.filter(function (j) { return j.order_status !== 'COMPLETED'; });
+    var done = st.jobs.filter(function (j) { return j.order_status === 'COMPLETED'; });
+    listEl.innerHTML =
+      '<h2 class="wp-section-title" style="font-size:1.1rem"><span class="wp-gold-bar"></span>งานที่ต้องทำ (' + active.length + ')</h2>' +
+      (active.length ? active.map(jobHtml).join('') : '<div class="wp-card">' + WPUI.empty('🎉', 'ไม่มีงานค้าง', 'ส่งมอบครบทุกงานแล้ว') + '</div>') +
+      (done.length ? '<h2 class="wp-section-title" style="font-size:1.1rem;margin-top:.6rem"><span class="wp-gold-bar"></span>ส่งมอบแล้ว 7 วันล่าสุด (' + done.length + ')</h2>' +
+        done.map(jobHtml).join('') : '');
+  }
+
+  function applyJobs(res) {
+    if (res && res.enabled === false) { st.user = null; disabledScreen(); return false; }
+    st.jobs = (res && res.jobs) || [];
+    renderJobs();
+    return true;
+  }
+
+  function load(silent) {
+    if (st.loading) return Promise.resolve(false);
+    st.loading = true;
+    var btn = document.getElementById('d-refresh');
+    if (btn) btn.disabled = true;
+    return WPAPI.call('driver.jobs', {}).then(applyJobs).catch(function (e) {
+      if (e.code !== 'AUTH_REQUIRED' && !silent) WPUI.toast(e.message || 'โหลดงานไม่สำเร็จ', 'error');
+      var listEl = document.getElementById('d-list');
+      if (!st.jobs && listEl && e.code !== 'AUTH_REQUIRED') {
+        listEl.innerHTML = '<div class="wp-card">' + WPUI.empty('⚠️', 'โหลดงานจัดส่งไม่สำเร็จ', e.message || '') +
+          '<div style="text-align:center;padding-bottom:1.2rem"><button type="button" class="wp-btn wp-btn-primary d-btn" data-retry>' +
+          WPUI.icon('refresh') + ' ลองใหม่</button></div></div>';
+      }
+      return false;
+    }).then(function (ok) {
+      st.loading = false;
+      var b = document.getElementById('d-refresh');
+      if (b) b.disabled = false;
+      return ok;
+    });
+  }
+
+  /* ---------------- อัปโหลดรูปส่งมอบหน้างาน (POD) ---------------- */
+  function openPod(job) {
+    var photo = { dataUrl: '', mime: '' };
+    var m = WPUI.modal({
+      title: 'ส่งมอบหน้างาน (POD)',
+      html:
+        '<div class="wp-alert wp-alert-info" style="margin-bottom:1rem">' +
+        '<div class="num wp-muted" style="font-size:.85rem">' + E(job.tracking_code) + '</div>' +
+        '<div style="font-weight:600;font-size:1.05rem">' + E(job.items_text || '') + '</div>' +
+        '<div>' + E(job.delivery_address || '') + '</div></div>' +
+        '<div class="wp-field"><label class="wp-label" for="pod-name">ชื่อผู้รับสินค้าหน้างาน</label>' +
+        '<input class="wp-input" id="pod-name" maxlength="120" autocomplete="off" value="' + E(job.receiver_name || '') + '" style="min-height:52px;font-size:1.1rem"></div>' +
+        '<div class="wp-field"><span class="wp-label">รูปส่งมอบหน้างาน <span class="req">*</span></span>' +
+        '<label class="wp-btn wp-btn-outline wp-btn-block" style="min-height:56px;cursor:pointer" tabindex="0" id="pod-label">' +
+        WPUI.icon('camera') + ' <span id="pod-text">ถ่ายรูป / เลือกรูป</span>' +
+        '<input type="file" accept="image/*" capture="environment" id="pod-file" hidden></label>' +
+        '<img class="d-photo-preview" id="pod-preview" alt="ตัวอย่างรูปส่งมอบ" hidden>' +
+        '<div class="wp-help">ถ่ายให้เห็นกองหินและจุดลงของหน้างานชัดเจน</div></div>' +
+        '<div class="wp-alert wp-alert-danger" id="pod-err" hidden></div>',
+      footer: '<button type="button" class="wp-btn wp-btn-outline d-btn" data-no>ยกเลิก</button>' +
+        '<button type="button" class="wp-btn wp-btn-gold d-btn" style="flex:1 1 200px" data-yes>✅ ยืนยันส่งมอบ</button>'
+    });
+    var file = m.body.querySelector('#pod-file');
+    var label = m.body.querySelector('#pod-label');
+    var text = m.body.querySelector('#pod-text');
+    var preview = m.body.querySelector('#pod-preview');
+    var err = m.body.querySelector('#pod-err');
+    label.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); file.click(); }
+    });
+    file.addEventListener('change', function () {
+      var f = file.files && file.files[0];
+      if (!f) return;
+      text.textContent = 'กำลังเตรียมรูป...';
+      WPUI.compressImage(f).then(function (r) {
+        photo.dataUrl = r.dataUrl;
+        photo.mime = r.mime;
+        preview.src = r.dataUrl;
+        preview.hidden = false;
+        text.textContent = 'ถ่ายใหม่ / เปลี่ยนรูป';
+        err.hidden = true;
+      }).catch(function (e) {
+        text.textContent = 'ถ่ายรูป / เลือกรูป';
+        WPUI.toast(e.message || 'เปิดรูปไม่ได้', 'error');
+      });
+      file.value = '';
+    });
+    m.foot.querySelector('[data-no]').addEventListener('click', function () { m.close(); });
+    m.foot.querySelector('[data-yes]').addEventListener('click', function () {
+      err.hidden = true;
+      if (!photo.dataUrl) {
+        err.textContent = 'กรุณาถ่ายรูปส่งมอบหน้างานก่อนยืนยัน';
+        err.hidden = false;
+        return;
+      }
+      WPUI.busy(this, WPAPI.call('driver.uploadPod', {
+        order_id: job.order_id, pod_image_base64: photo.dataUrl, pod_mime: photo.mime,
+        receiver_name: m.body.querySelector('#pod-name').value.trim()
+      })).then(function (res) {
+        m.close();
+        WPUI.toast('ส่งมอบออเดอร์ ' + job.tracking_code + ' เรียบร้อย ระบบปิดงานแล้ว', 'ok');
+        applyJobs(res);
+      }).catch(function (e) {
+        if (e.code === 'AUTH_REQUIRED') return;
+        err.textContent = e.message || 'อัปโหลดไม่สำเร็จ กรุณาลองใหม่';
+        err.hidden = false;
+        WPUI.toast(e.message || 'อัปโหลดไม่สำเร็จ', 'error');
+      });
+    });
+  }
+
+  /* ---------------- เริ่มต้น / ล็อกอิน ---------------- */
+  function start(user) {
+    st.user = user;
+    st.jobs = null;
+    renderShell();
+    load(false);
+  }
+
+  function showLogin() {
+    closeAllModals();
+    st.user = null;
+    st.jobs = null;
+    WPAuth.mountStaffLogin(app, {
+      title: 'พนักงานขับรถของร้าน', subtitle: 'งานจัดส่งหิน', roles: ['DRIVER'], onSuccess: start
+    });
+  }
+
+  window.addEventListener('wpat:auth-required', function () {
+    if (!st.user) return;
+    WPUI.toast('หมดเวลาการใช้งาน กรุณาเข้าสู่ระบบใหม่', 'error');
+    showLogin();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && st.user && !document.querySelector('.wp-backdrop')) load(true);
+  });
+
+  function boot() {
+    WPUI.loading(true);
+    WPAPI.ready().then(function () {
+      return WPAPI.call('public.bootstrap', {}, { noToken: true });
+    }).then(function (b) {
+      WPUI.loading(false);
+      if (!b || !b.flags || !b.flags.store_delivery) { disabledScreen(); return; }
+      var s = WPAuth.session();
+      if (s && s.user && s.user.role === 'DRIVER') start(s.user); else showLogin();
+    }).catch(function (e) {
+      WPUI.loading(false);
+      fatalScreen((e && e.message) || '');
+    });
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

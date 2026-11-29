@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<title>ใบแจ้งหนี้ / วางบิล {{DOC_NUMBER}}</title>
+<!--
+  แบบฟอร์ม: ใบแจ้งหนี้ / วางบิล (INVOICE) — อ้างอิงแบบฟอร์มจริงของ บริษัท ดับบลิว พัทธ์ จำกัด (ไม่ใช่ใบกำกับภาษี)
+  ระบบออกเมื่อแอดมินกด "ยืนยันรับคำสั่งซื้อ" และพิมพ์ 2 ชุด: สำหรับลูกค้า + สำหรับบริษัท
+-->
+<style>
+  @page { size: A4; margin: 12mm 12mm 10mm 12mm; }
+  body { font-family: 'Sarabun', 'TH Sarabun New', 'Tahoma', sans-serif; font-size: 10.5pt; color: #1E293B; margin: 0; line-height: 1.35; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { vertical-align: top; padding: 0; }
+  .navy { color: #0B234A; }
+  .co-th { font-size: 16pt; font-weight: bold; color: #0B234A; }
+  .co-en { font-size: 12pt; font-weight: bold; color: #0B234A; letter-spacing: .5px; }
+  .small { font-size: 9pt; color: #475569; }
+  .copy { border: 1.5px solid #0B234A; color: #0B234A; font-weight: bold; text-align: center; padding: 4px 8px; font-size: 10pt; }
+  .copy-for { text-align: center; font-size: 9.5pt; padding-top: 3px; }
+  .title { text-align: center; font-size: 15pt; font-weight: bold; color: #0B234A; padding-top: 10px; }
+  .title-en { text-align: center; font-size: 10.5pt; color: #0B234A; letter-spacing: 1px; padding-bottom: 8px; border-bottom: 3px solid #EAB338; }
+  .info td { padding: 2.5px 4px; }
+  .k { color: #475569; white-space: nowrap; width: 1%; }
+  .box-r { border: 1px solid #94A3B8; }
+  .box-r td { padding: 4px 8px; }
+  .items th { background: #0B234A; color: #fff; padding: 6px 6px; font-size: 10pt; border: 1px solid #0B234A; }
+  .items td { padding: 5px 6px; border-left: 1px solid #94A3B8; border-right: 1px solid #94A3B8; }
+  .items tr:last-child td { border-bottom: 1px solid #94A3B8; }
+  .c { text-align: center; }
+  .r { text-align: right; }
+  .sum td { padding: 5px 8px; border: 1px solid #94A3B8; }
+  .sum .lbl { text-align: right; width: 24%; }
+  .sum .val { text-align: right; width: 20%; }
+  .grand { background: #FDF6E3; font-weight: bold; color: #0B234A; }
+  .bank { border: 1px solid #EAB338; background: #FFFBEB; margin-top: 10px; }
+  .bank td { padding: 5px 10px; }
+  .sign td { text-align: center; padding-top: 34px; width: 33.33%; font-size: 10pt; }
+  .sign .ln { border-top: 1px solid #475569; margin: 0 14px 3px 14px; }
+</style>
+</head>
+<body>
+<!--COPY_START-->
+<table>
+  <tr>
+    <td style="width:78px"><!--IF:LOGO_DATA_URI--><img src="{{{LOGO_DATA_URI}}}" width="70" height="70" alt="logo"><!--ENDIF:LOGO_DATA_URI--></td>
+    <td>
+      <div class="co-th">{{COMPANY_NAME_TH}}</div>
+      <div class="co-en">{{COMPANY_NAME}}</div>
+      <div>{{COMPANY_NAME_TH}} ({{COMPANY_BRANCH}})</div>
+      <div>{{COMPANY_ADDRESS}}</div>
+      <div class="small">โทรศัพท์ {{COMPANY_PHONE}} <!--IF:COMPANY_WEBSITE-->&nbsp; เว็บไซต์ {{COMPANY_WEBSITE}}<!--ENDIF:COMPANY_WEBSITE--> &nbsp; เลขประจำตัวผู้เสียภาษี {{COMPANY_TAX_ID}}</div>
+    </td>
+    <td style="width:150px">
+      <div class="copy">{{COPY_LABEL}}</div>
+      <div class="copy-for">{{COPY_FOR}}</div>
+    </td>
+  </tr>
+</table>
+
+<div class="title">ใบแจ้งหนี้ / วางบิล</div>
+<div class="title-en">INVOICE</div>
+
+<table style="margin-top:10px">
+  <tr>
+    <td style="width:63%; padding-right:10px">
+      <table class="info">
+        <tr><td class="k">นามลูกค้า</td><td><b>{{CUSTOMER_NAME}}</b></td></tr>
+        <tr><td class="k">ที่อยู่</td><td>{{CUSTOMER_ADDRESS}}</td></tr>
+        <tr><td class="k">เลขประจำตัวผู้เสียภาษี</td><td>{{CUSTOMER_TAX_ID}} &nbsp; {{CUSTOMER_BRANCH}}</td></tr>
+        <tr><td class="k">ผู้ติดต่อ / โทร</td><td>{{CONTACT_NAME}} &nbsp; {{CUSTOMER_PHONE}}</td></tr>
+      </table>
+    </td>
+    <td>
+      <table class="box-r">
+        <tr><td class="k">เลขที่</td><td><b class="navy">{{DOC_NUMBER}}</b></td></tr>
+        <tr><td class="k">วันที่</td><td>{{DOC_DATE}}</td></tr>
+        <tr><td class="k">รหัสออเดอร์</td><td>{{ORDER_CODE}}</td></tr>
+        <tr><td class="k">นัดรับสินค้า</td><td>{{SCHEDULED_DATE}} {{SCHEDULED_SLOT}}</td></tr>
+        <tr><td class="k">สถานที่รับ</td><td>{{PICKUP_PLACE}}</td></tr>
+      </table>
+    </td>
+  </tr>
+</table>
+
+<table class="items" style="margin-top:10px">
+  <tr>
+    <th style="width:8%">ลำดับ</th>
+    <th>รายการ</th>
+    <th style="width:17%">จำนวน</th>
+    <th style="width:15%">ราคา/หน่วย</th>
+    <th style="width:18%">จำนวนเงิน</th>
+  </tr>
+  {{{ITEM_ROWS}}}
+</table>
+
+<table class="sum">
+  <tr>
+    <td rowspan="3" style="vertical-align:middle">ตัวอักษร &nbsp; <b>({{TOTAL_TEXT}})</b><!--IF:VAT_INCLUDED_NOTE--><br><span class="small">{{VAT_INCLUDED_NOTE}}</span><!--ENDIF:VAT_INCLUDED_NOTE--></td>
+    <td class="lbl">รวมเงิน</td><td class="val">{{SUBTOTAL}}</td>
+  </tr>
+  <tr><td class="lbl">ภาษีมูลค่าเพิ่ม {{VAT_RATE}}%</td><td class="val">{{VAT_AMOUNT}}</td></tr>
+  <tr class="grand"><td class="lbl">จำนวนเงินทั้งสิ้น</td><td class="val">{{GRAND_TOTAL}}</td></tr>
+</table>
+
+<!--IF:BANK_ACCOUNT_NO-->
+<table class="bank">
+  <tr>
+    <td><b class="navy">ช่องทางชำระเงิน (โอนเงิน)</b><br>
+      ธนาคาร {{BANK_NAME}} &nbsp; เลขที่บัญชี <b>{{BANK_ACCOUNT_NO}}</b> &nbsp; ชื่อบัญชี {{BANK_ACCOUNT_NAME}}
+      <!--IF:PROMPTPAY_ID--><br>พร้อมเพย์ {{PROMPTPAY_ID}}<!--ENDIF:PROMPTPAY_ID-->
+      <br><span class="small">โอนแล้วกรุณาแนบสลิปที่ลิงก์ติดตามคำสั่งซื้อ (รหัส {{ORDER_CODE}}) เพื่อรับใบเสร็จรับเงินและใบสั่งของ</span>
+    </td>
+  </tr>
+</table>
+<!--ENDIF:BANK_ACCOUNT_NO-->
+
+<table class="sign">
+  <tr>
+    <td><div class="ln"></div>ผู้วางบิล<br><span class="small">ลงวันที่ ......../......../........</span></td>
+    <td><div class="ln"></div>ผู้รับวางบิล<br><span class="small">ลงวันที่ ......../......../........</span></td>
+    <td><span class="small">{{SIGN_COMPANY}}</span><div class="ln" style="margin-top:4px"></div>ผู้มีอำนาจลงนาม</td>
+  </tr>
+</table>
+<!--COPY_END-->
+</body>
+</html>

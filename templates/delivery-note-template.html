@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<title>ใบส่งสินค้า {{DOC_NUMBER}}</title>
+<!--
+  แบบฟอร์ม: ใบส่งสินค้า (ออกอัตโนมัติเมื่อฝ่ายโรงโม่บันทึกน้ำหนักและปล่อยรถ)
+  อ้างอิงแบบฟอร์มจริงของ บริษัท ดับบลิว พัทธ์ จำกัด — ไม่แสดงราคา
+-->
+<style>
+  @page { size: A4; margin: 14mm; }
+  body { font-family: 'Sarabun', 'TH Sarabun New', 'Tahoma', sans-serif; font-size: 11.5pt; color: #1E293B; margin: 0; line-height: 1.4; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { vertical-align: top; padding: 0; }
+  .co-th { font-size: 17pt; font-weight: bold; color: #0B234A; }
+  .co-en { font-size: 12.5pt; font-weight: bold; color: #0B234A; letter-spacing: .5px; }
+  .small { font-size: 9.5pt; color: #475569; }
+  .title { font-size: 20pt; font-weight: bold; color: #0B234A; text-align: right; }
+  .bar { border-bottom: 4px solid #EAB338; padding-bottom: 8px; }
+  .form td { border: 1px solid #94A3B8; padding: 9px 10px; }
+  .k { background: #F1F5F9; color: #334155; width: 18%; white-space: nowrap; font-weight: bold; }
+  .v { font-size: 12.5pt; width: 32%; }
+  .net { font-size: 18pt; font-weight: bold; color: #0B234A; background: #FDF6E3; }
+  .r { text-align: right; }
+  .sign td { text-align: center; padding-top: 46px; width: 33.33%; }
+  .sign .ln { border-top: 1px solid #475569; margin: 0 18px 3px 18px; }
+</style>
+</head>
+<body>
+<!--COPY_START-->
+<table class="bar">
+  <tr>
+    <td style="width:84px"><!--IF:LOGO_DATA_URI--><img src="{{{LOGO_DATA_URI}}}" width="74" height="74" alt="logo"><!--ENDIF:LOGO_DATA_URI--></td>
+    <td>
+      <div class="co-th">{{COMPANY_NAME_TH}}</div>
+      <div class="co-en">{{COMPANY_NAME}}</div>
+      <div class="small">{{COMPANY_ADDRESS}}</div>
+      <div class="small">โทรศัพท์ {{COMPANY_PHONE}} &nbsp; เลขประจำตัวผู้เสียภาษี {{COMPANY_TAX_ID}}</div>
+    </td>
+    <td style="width:200px">
+      <div class="title">ใบส่งสินค้า</div>
+      <table style="margin-top:6px">
+        <tr><td class="small r">เลขที่ &nbsp;</td><td><b>{{DOC_NUMBER}}</b></td></tr>
+        <tr><td class="small r">วันที่ &nbsp;</td><td>{{DOC_DATE}}</td></tr>
+      </table>
+    </td>
+  </tr>
+</table>
+
+<table class="form" style="margin-top:16px">
+  <tr><td class="k">รหัสลูกค้า</td><td class="v">{{CUSTOMER_CODE}}</td><td class="k">ชื่อลูกค้า</td><td class="v"><b>{{CUSTOMER_NAME}}</b></td></tr>
+  <tr><td class="k">รหัสสินค้า</td><td class="v">{{PRODUCT_CODES}}</td><td class="k">ชื่อสินค้า</td><td class="v"><b>{{PRODUCT_NAMES}}</b></td></tr>
+  <tr><td class="k">ทะเบียนรถ</td><td class="v"><b>{{TRUCK_PLATE}}</b></td><td class="k">พนักงานขับรถ</td><td class="v">{{DRIVER_NAME}}</td></tr>
+  <tr><td class="k">เวลาเข้า</td><td class="v">{{TIME_IN}}</td><td class="k">น้ำหนักเข้า</td><td class="v r">{{WEIGHT_IN}}</td></tr>
+  <tr><td class="k">เวลาออก</td><td class="v">{{TIME_OUT}}</td><td class="k">น้ำหนักออก</td><td class="v r">{{WEIGHT_OUT}}</td></tr>
+  <tr><td class="k">สถานที่รับ</td><td class="v">{{PICKUP_PLACE}}</td><td class="k">น้ำหนักสุทธิ</td><td class="v r net">{{NET_WEIGHT}}</td></tr>
+</table>
+
+<div class="small" style="margin-top:8px">อ้างอิงคำสั่งซื้อ {{ORDER_CODE}} &nbsp;|&nbsp; ปริมาณที่สั่ง: {{QUANTITY_TEXT}}</div>
+
+<table class="sign">
+  <tr>
+    <td><div class="ln"></div>ผู้รับสินค้า</td>
+    <td><div class="ln"></div>ผู้บรรทุก</td>
+    <td><div class="ln"></div>พนักงานชั่ง</td>
+  </tr>
+</table>
+<!--COPY_END-->
+</body>
+</html>
