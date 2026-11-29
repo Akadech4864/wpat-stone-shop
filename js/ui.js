@@ -378,13 +378,37 @@
             esc(new Date(o.at).toLocaleString('th-TH')) + ' • ' + esc(o.api) + (to ? ' → ' + esc(Array.isArray(to) ? to.length + ' คน' : to) : '') + '</div>' +
             msgs.map(function (m) {
               if (m.type === 'text') return '<div style="white-space:pre-line;margin-top:.3rem">' + esc(m.text) + '</div>';
-              if (m.type === 'flex') return '<div style="margin-top:.3rem"><span class="wp-badge wp-badge-green">Flex Message</span> ' + esc(m.altText) + '</div>';
+              if (m.type === 'flex') return demoFlexPreview(m);
               return '<div style="margin-top:.3rem"><span class="wp-badge wp-badge-slate">' + esc(m.type) + '</span> ' + esc(m.title || '') + '</div>';
             }).join('') + (o.api === 'email' ? '<div style="margin-top:.3rem">' + esc(o.payload.subject) + '</div>' : '') + '</div>';
         }).join('') : empty('📱', 'ยังไม่มีข้อความ');
         modal({ title: 'ข้อความ LINE ที่ระบบส่งอัตโนมัติ (จำลอง)', html: html, size: 'lg' });
       });
     });
+  }
+  /** ตัวอย่างหน้าตา Flex Message แบบย่อ (โหมดเดโม): แถบหัว + ข้อความในการ์ด + ปุ่ม — การ์ดแบบ Carousel แสดงเฉพาะข้อความสรุป */
+  function demoFlexPreview(m) {
+    var c = m.contents || {};
+    if (c.type !== 'bubble') return '<div style="margin-top:.3rem"><span class="wp-badge wp-badge-green">Flex Message</span> ' + esc(m.altText) + '</div>';
+    function texts(node, out) {
+      if (!node) return out;
+      if (node.type === 'text' && node.text) out.push(node);
+      (node.contents || []).forEach(function (ch) { texts(ch, out); });
+      return out;
+    }
+    var head = texts(c.header, []).map(function (t) { return t.text; });
+    var body = texts(c.body, []);
+    var btns = ((c.footer && c.footer.contents) || []).filter(function (b) { return b.type === 'button' && b.action; });
+    return '<div style="margin-top:.45rem;max-width:340px;border:1px solid #CBD5E1;border-radius:.9rem;overflow:hidden;background:#fff">' +
+      '<div style="background:#0B234A;color:#fff;padding:.45rem .7rem;display:flex;justify-content:space-between;gap:.5rem;font-size:.8rem;font-weight:600">' +
+      '<span>' + esc(head[0] || 'W PAT') + '</span><span style="color:#EAB338;text-align:right">' + esc(head.slice(1).join(' ')) + '</span></div>' +
+      '<div style="padding:.6rem .7rem;font-size:.86rem;line-height:1.45">' + body.map(function (t) {
+        return '<div style="white-space:pre-line;word-break:break-word;' + (t.weight === 'bold' ? 'font-weight:600;' : '') + (t.color ? 'color:' + esc(t.color) + ';' : '') + '">' + esc(t.text) + '</div>';
+      }).join('') + '</div>' +
+      (btns.length ? '<div style="padding:0 .7rem .65rem;display:flex;flex-direction:column;gap:.35rem">' + btns.map(function (b, i) {
+        return '<div style="text-align:center;border-radius:.6rem;padding:.4rem;font-size:.84rem;font-weight:600;' +
+          (i === 0 ? 'background:#0B234A;color:#fff' : 'background:#E2E8F0;color:#0B234A') + '">' + esc(b.action.label) + '</div>';
+      }).join('') + '</div>' : '') + '</div>';
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountDemoBar); else mountDemoBar();
 

@@ -41,7 +41,11 @@
   var form = {};          // ค่าฟอร์มสั่งซื้อ
   var st = {
     route: '', cat: '', q: '', how: 0, authTab: 'login', afterLogin: '',
-    done: null, history: null, points: null, trucks: null, fee: 0, feeSeq: 0
+    done: null, history: null, points: null, trucks: null, fee: 0, feeSeq: 0,
+    draft: {},        // จำนวนที่พิมพ์ค้างไว้บนการ์ดหน้าแรก (ยังไม่ได้ใส่ตะกร้า) { product_id: 'ค่าที่พิมพ์' }
+    pick: {},         // หินที่แตะเลือกไว้ในแคตตาล็อกย่อหน้าสั่งซื้อ (ยังไม่ได้กดเพิ่ม)
+    pickOpen: null,   // null = เปิดเองเมื่อตะกร้าว่าง, true/false = ตามที่ผู้ใช้กดขยาย/หุบ
+    flash: {}         // รายการที่เพิ่งเพิ่ม (ไฮไลต์แถวครั้งเดียว)
   };
 
   /* ------------------------------------------------------------------ CSS เฉพาะหน้า */
@@ -87,7 +91,77 @@
       '.ix-chip.on{border-color:#0B234A;font-weight:600}' +
       '.ix-radio{display:flex;gap:.7rem;align-items:flex-start;border:1px solid #CBD5E1;border-radius:.9rem;padding:.75rem .9rem;cursor:pointer;background:#fff}' +
       '.ix-radio.on{border-color:#0B234A;background:#EEF3FA;box-shadow:0 0 0 3px rgba(11,35,74,.08)}' +
-      '.ix-radio input{margin-top:.3rem;accent-color:#0B234A;width:18px;height:18px;flex:none}';
+      '.ix-radio input{margin-top:.3rem;accent-color:#0B234A;width:18px;height:18px;flex:none}' +
+      /* การ์ดสินค้าที่อยู่ในตะกร้าแล้ว */
+      '.ix-card.on{border-color:#EAB338;box-shadow:0 0 0 2px #EAB338,0 8px 22px rgba(234,179,56,.2)}' +
+      '.ix-incart{background:#FDF6E3;border:1px solid #F3D98B;border-radius:.9rem;padding:.55rem .7rem .7rem}' +
+      '.ix-incart .wp-icon{width:18px;height:18px}' +
+      '.ix-link{border:0;padding:.35rem .25rem;font:inherit;font-size:.88rem;color:#64748B;text-decoration:underline;cursor:pointer;min-height:36px}' +
+      '.ix-link:hover{color:#B91C1C}' +
+      '.ix-qty input:focus-visible,.ix-qty button:focus-visible,.ix-link:focus-visible,.ix-tile:focus-visible,.ix-pick-head:focus-visible,.ix-fab:focus-visible{outline:3px solid rgba(234,179,56,.75);outline-offset:1px}' +
+      /* ปุ่มตะกร้าลอย */
+      '#ix-fab{position:fixed;z-index:45;left:12px;right:12px;bottom:calc(70px + env(safe-area-inset-bottom));display:flex;justify-content:center;pointer-events:none}' +
+      '.ix-fab{pointer-events:auto;display:flex;align-items:center;gap:.7rem;width:100%;max-width:30rem;background:#0B234A;color:#fff;text-decoration:none;border-radius:999px;padding:.4rem .45rem;border:2px solid #EAB338;box-shadow:0 12px 30px rgba(7,24,51,.4)}' +
+      '.ix-fab:hover{background:#12356B}' +
+      '.ix-fab-ico{position:relative;flex:none;width:46px;height:46px;border-radius:50%;background:#EAB338;color:#071833;display:flex;align-items:center;justify-content:center}' +
+      '.ix-fab-ico .wp-icon{width:24px;height:24px}' +
+      '.ix-fab-n{position:absolute;top:-6px;right:-6px;min-width:23px;height:23px;padding:0 6px;border-radius:999px;background:#fff;color:#0B234A;font-size:.78rem;font-weight:700;line-height:19px;text-align:center;border:2px solid #0B234A}' +
+      '.ix-fab-txt{flex:1;min-width:0;line-height:1.25}' +
+      '.ix-fab-a{font-size:.8rem;color:#CBD5E1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.ix-fab-b{font-family:Prompt,sans-serif;font-weight:600;font-size:1.06rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.ix-fab-b small{font-family:Sarabun,sans-serif;font-weight:400;font-size:.72rem;color:#CBD5E1}' +
+      '.ix-fab-go{flex:none;display:inline-flex;align-items:center;gap:.1rem;background:#EAB338;color:#071833;font-family:Prompt,sans-serif;font-weight:600;border-radius:999px;padding:.6rem .7rem .6rem 1rem}' +
+      '.ix-fab-go .wp-icon{width:18px;height:18px}' +
+      '@media (min-width:768px){#ix-fab{left:auto;right:24px;bottom:24px}.ix-fab{width:auto;min-width:22rem}}' +
+      'body.ix-has-fab #ix-view{padding-bottom:6.5rem}' +
+      'body.ix-has-fab #wp-toasts{bottom:150px}' +
+      '@media (min-width:768px){body.ix-has-fab #wp-toasts{bottom:104px}}' +
+      '@keyframes ix-bump{0%{transform:scale(1)}35%{transform:scale(1.05)}100%{transform:scale(1)}}' +
+      '@keyframes ix-fabin{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}' +
+      '.ix-fab.bump{animation:ix-bump .32s ease-out}.ix-fab.in{animation:ix-fabin .25s ease-out}' +
+      /* แคตตาล็อกย่อในหน้าสั่งซื้อ (เลือกได้หลายรายการ ขยาย/หุบได้) */
+      '.ix-pick{margin-top:1rem;border:1.5px dashed #94A3B8;border-radius:1rem;background:#F8FAFC;overflow:hidden}' +
+      '.ix-pick.open{border-style:solid;border-color:#CBD5E1}' +
+      '.ix-pick-head{display:flex;align-items:center;gap:.65rem;width:100%;padding:.7rem .9rem;border:0;cursor:pointer;font-family:Prompt,sans-serif;color:#0B234A;text-align:left;min-height:56px}' +
+      '.ix-pick-head:hover{background:#EEF3FA}' +
+      '.ix-pick-plus{flex:none;width:32px;height:32px;border-radius:50%;background:#0B234A;color:#fff;display:flex;align-items:center;justify-content:center}' +
+      '.ix-pick-plus .wp-icon{width:18px;height:18px}' +
+      '.ix-pick-sub{display:block;font-family:Sarabun,sans-serif;font-weight:400;font-size:.82rem;color:#64748B}' +
+      '.ix-pick-chev{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:.25rem;font-size:.82rem;color:#475569}' +
+      '.ix-pick-chev .wp-icon{width:18px;height:18px;transition:transform .18s;transform:rotate(90deg)}' +
+      '.ix-pick.open .ix-pick-chev .wp-icon{transform:rotate(-90deg)}' +
+      '.ix-pick-body{padding:.1rem .9rem .9rem}' +
+      '.ix-pick-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem}' +
+      '@media (min-width:560px){.ix-pick-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}' +
+      '@media (min-width:900px){.ix-pick-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}' +
+      '.ix-tile{position:relative;display:flex;flex-direction:column;text-align:left;border:1.5px solid #CBD5E1;border-radius:.9rem;overflow:hidden;cursor:pointer;font-family:inherit;color:inherit;padding:0;transition:border-color .12s,box-shadow .12s}' +
+      'button.ix-tile{background:#fff}button.ix-tile.on{background:#FFFBEB}' +
+      '.ix-tile:hover{border-color:#0B234A}' +
+      '.ix-tile.on{border-color:#EAB338;box-shadow:0 0 0 2px #EAB338}' +
+      '.ix-tile[disabled]{opacity:.5;cursor:not-allowed}' +
+      '.ix-tile-th{display:block;width:100%;height:66px;background:#E8EEF7;overflow:hidden}' +
+      '.ix-tile-th img{width:100%;height:100%;object-fit:cover;display:block}' +
+      '.ix-tile-bd{display:flex;flex-direction:column;gap:.1rem;min-width:0;width:100%;padding:.45rem .6rem .55rem}' +
+      '.ix-tile-nm{font-family:Prompt,sans-serif;font-weight:600;font-size:.92rem;color:#0B234A;line-height:1.25}' +
+      '.ix-tile-sp{font-size:.76rem;color:#64748B;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.ix-tile-pr{font-size:.86rem;font-weight:600;margin-top:.15rem}' +
+      '.ix-tile-ck{position:absolute;top:.4rem;right:.4rem;width:28px;height:28px;border-radius:50%;background:rgba(255,255,255,.94);border:2px solid #94A3B8;display:flex;align-items:center;justify-content:center;color:transparent}' +
+      '.ix-tile-ck .wp-icon{width:16px;height:16px;stroke-width:3}' +
+      '.ix-tile.on .ix-tile-ck{background:#EAB338;border-color:#EAB338;color:#071833}' +
+      '.ix-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"info info rm" "qty line line" "steps steps steps";gap:.5rem .75rem;align-items:center;padding:.75rem 0}' +
+      '@media (min-width:640px){.ix-row{grid-template-columns:minmax(0,1fr) auto 8.5rem auto;grid-template-areas:"info qty line rm" ". steps steps steps"}}' +
+      /* มือถือ: ช่องจำนวนในแถวแคบลงเล็กน้อย เผื่อที่ให้ยอดเงินหลักล้านไม่ล้นทับ */
+      '@media (max-width:639px){.ix-row .ix-qty input{width:62px}.ix-row .ix-qty button{width:40px}}' +
+      /* ปุ่มเพิ่มจำนวนทีละ 1 / 10 / 100 / 1,000 */
+      '.ix-steps{display:flex;gap:.35rem;margin-top:.45rem;max-width:20rem}' +
+      '.ix-step{flex:1 1 0;min-width:0;min-height:36px;padding:0 .25rem;border:1px solid #CBD5E1;border-radius:.6rem;font:inherit;font-size:.88rem;font-weight:600;color:#0B234A;white-space:nowrap;cursor:pointer}' +
+      'button.ix-step{background:#fff}button.ix-step:hover{background:#EEF3FA;border-color:#0B234A}button.ix-step:active{background:#FBEFC9;border-color:#EAB338}' +
+      '.ix-step:focus-visible{outline:3px solid rgba(234,179,56,.75);outline-offset:1px}' +
+      '.ix-qty input::placeholder{color:#94A3B8;font-weight:500}' +
+      '@keyframes ix-flash{from{background:#FBEFC9}to{background:transparent}}' +
+      '.ix-row.new{animation:ix-flash 1.8s ease-out}' +
+      '@media (prefers-reduced-motion:reduce){.ix-fab.bump,.ix-fab.in,.ix-row.new{animation:none}}' +
+      '@media print{#ix-fab{display:none}}';
     var s = document.createElement('style');
     s.textContent = css;
     document.head.appendChild(s);
@@ -166,7 +240,8 @@
     for (var i = 0; i < cart.length; i++) if (cart[i].product_id === id) return cart[i];
     return null;
   }
-  function addToCart(id, silent) {
+  /** qty ไม่ระบุ = ใช้จำนวนขั้นต่ำของสินค้า */
+  function addToCart(id, silent, qty) {
     var p = prodById[id];
     if (!p || !p.has_price) { if (!silent) U.toast('สินค้านี้ยังไม่ได้กำหนดราคา กรุณาสอบถามแอดมิน', 'error'); return false; }
     if (findCart(id)) return true;
@@ -176,11 +251,29 @@
       return false;
     }
     if (cart.length >= 10) { if (!silent) U.toast('สั่งได้สูงสุด 10 รายการต่อออเดอร์', 'error'); return false; }
-    cart.push({ product_id: id, quantity: p.min_order });
+    var n = round2(U.num(qty));
+    if (!(n >= p.min_order)) n = p.min_order;
+    if (n > 100000) n = 100000;
+    cart.push({ product_id: id, quantity: n });
     st.done = null;
     saveCart();
-    if (!silent) U.toast('เพิ่ม "' + p.name + '" ลงรายการแล้ว', 'ok');
+    if (!silent) U.toast('ใส่ตะกร้าแล้ว: ' + p.name + ' ' + U.qty(n) + ' ' + p.unit, 'ok');
     return true;
+  }
+  /** ตัวเลือก CSS ของ attribute ที่มีค่าเป็นรหัสสินค้า */
+  function sel(attr, id) { return '[' + attr + '="' + String(id).replace(/["\\\]]/g, '') + '"]'; }
+  function multiQuarry() {
+    var seen = {}, n = 0;
+    boot.products.forEach(function (p) { if (!seen[p.quarry_id]) { seen[p.quarry_id] = 1; n++; } });
+    return n > 1;
+  }
+  /** อัปเดตทุกจุดที่แสดงจำนวน/ยอดของสินค้าโดยไม่วาดใหม่ทั้งบล็อก (คงโฟกัสของช่องที่กำลังพิมพ์) */
+  function syncQty(id, except) {
+    var it = findCart(id), p = prodById[id];
+    if (!it || !p) return;
+    U.qsa(sel('data-qty', id), app).forEach(function (inp) { if (inp !== except) inp.value = it.quantity; });
+    U.qsa(sel('data-line', id), app).forEach(function (el) { el.textContent = U.money(round2(U.num(it.quantity) * p.price_per_unit)); });
+    renderSummary();
   }
   function totals() {
     var sub = 0;
@@ -234,7 +327,33 @@
   function renderShell() {
     app.innerHTML = '<div id="ix-top"></div>' +
       '<main id="ix-view" class="max-w-6xl mx-auto px-4 py-5 md:py-7"></main>' +
-      '<nav id="ix-tabbar" class="wp-tabbar ix-mobile no-print" aria-label="เมนูหลัก"></nav>';
+      '<nav id="ix-tabbar" class="wp-tabbar ix-mobile no-print" aria-label="เมนูหลัก"></nav>' +
+      '<div id="ix-fab" class="no-print"></div>';
+  }
+
+  /** ปุ่มตะกร้าลอย — แสดงเมื่อมีของในตะกร้า (ซ่อนในหน้าสั่งซื้อ เพราะหน้านั้นคือรายการในตะกร้าอยู่แล้ว) */
+  function renderFab(bump) {
+    var box = byId('ix-fab');
+    if (!box) return;
+    var show = cart.length > 0 && st.route !== 'order';
+    var had = !!box.firstChild;
+    document.body.classList.toggle('ix-has-fab', show);
+    if (!show) { box.innerHTML = ''; return; }
+    var t = totals();
+    var unit = '', same = true, sum = 0;
+    cart.forEach(function (it) {
+      var p = prodById[it.product_id];
+      if (!p) return;
+      if (!unit) unit = p.unit; else if (unit !== p.unit) same = false;
+      sum += U.num(it.quantity);
+    });
+    var count = cart.length + ' รายการ' + (same && unit ? ' • ' + U.qty(round2(sum)) + ' ' + unit : '');
+    box.innerHTML = '<a href="#order" class="ix-fab' + (!had ? ' in' : bump ? ' bump' : '') + '"' +
+      ' aria-label="' + esc('ตะกร้า ' + count + ' ยอดรวมโดยประมาณ ' + U.money(t.total) + ' บาท — ไปหน้าสั่งซื้อ') + '">' +
+      '<span class="ix-fab-ico">' + U.icon('cart') + '<span class="ix-fab-n num">' + cart.length + '</span></span>' +
+      '<span class="ix-fab-txt"><span class="ix-fab-a" style="display:block">ในตะกร้า ' + esc(count) + '</span>' +
+      '<span class="ix-fab-b num" style="display:block">' + U.money(t.total) + ' <small>บาท' + (t.mode === 'EXCLUSIVE' ? ' รวม VAT' : '') + '</small></span></span>' +
+      '<span class="ix-fab-go">สั่งซื้อ' + U.icon('chevron') + '</span></a>';
   }
 
   function renderTop() {
@@ -266,6 +385,7 @@
     var c = document.querySelector('[data-cart-count]');
     if (c) c.textContent = String(cart.length);
     if (byId('ix-tabbar')) renderTabbar();
+    renderFab(true);
   }
 
   /* ------------------------------------------------------------------ Router */
@@ -282,6 +402,7 @@
     st.route = currentRoute();
     renderTop();
     renderTabbar();
+    renderFab();
     var v = view();
     if (st.route === 'order') renderOrder(v);
     else if (st.route === 'track') renderTrack(v);
@@ -327,19 +448,64 @@
     return out;
   }
 
+  /** ช่องจำนวน − [พิมพ์ได้] + : mode 'cart' = ผูกกับตะกร้าโดยตรง, 'draft' = ยังไม่ได้ใส่ตะกร้า (การ์ดหน้าแรก) */
+  function qtyStepper(p, value, mode) {
+    var id = esc(p.product_id), inCart = mode === 'cart';
+    return '<div class="ix-qty">' +
+      '<button type="button" data-act="' + (inCart ? 'qty-dec' : 'draft-dec') + '" data-id="' + id + '" aria-label="ลดจำนวน ' + esc(p.name) + '">−</button>' +
+      '<input type="number" inputmode="decimal" step="any" min="' + esc(p.min_order) + '" value="' + esc(value) + '" ' + (inCart ? 'data-qty' : 'data-draft') + '="' + id + '"' +
+      (inCart ? '' : ' placeholder="' + esc(p.min_order) + '"') +
+      ' aria-label="จำนวน ' + esc(p.name) + ' (' + esc(p.unit) + ')">' +
+      '<button type="button" data-act="' + (inCart ? 'qty-inc' : 'draft-inc') + '" data-id="' + id + '" aria-label="เพิ่มจำนวน ' + esc(p.name) + '">+</button></div>';
+  }
+
+  /** ปุ่มเพิ่มจำนวนทีละ 1 / 10 / 100 / 1,000 (กดซ้ำเพื่อบวกสะสม เช่น +1,000 +100 +100 = 1,200) */
+  var STEPS = [1, 10, 100, 1000];
+  function qtySteps(p, mode, style) {
+    var id = esc(p.product_id), act = mode === 'cart' ? 'qty-add' : 'draft-add';
+    return '<div class="ix-steps" role="group" aria-label="เพิ่มจำนวน ' + esc(p.name) + ' ทีละ"' + (style ? ' style="' + style + '"' : '') + '>' +
+      STEPS.map(function (n) {
+        return '<button type="button" class="ix-step num" data-act="' + act + '" data-id="' + id + '" data-n="' + n + '"' +
+          ' aria-label="เพิ่ม ' + U.qty(n) + ' ' + esc(p.unit) + '">+' + U.qty(n) + '</button>';
+      }).join('') + '</div>';
+  }
+  function clampQty(p, v) { return round2(Math.max(U.num(p.min_order), Math.min(100000, U.num(v)))); }
+  /** ขนาดก้าวของปุ่มที่กด: − / + = 1, ปุ่ม +N = ตาม data-n */
+  function stepOf(btn, act) {
+    if (/-dec$/.test(act)) return -1;
+    if (/-inc$/.test(act)) return 1;
+    var n = Number(btn.getAttribute('data-n'));
+    return STEPS.indexOf(n) >= 0 ? n : 1;
+  }
+
   function productCard(p) {
+    var id = esc(p.product_id);
+    var it = findCart(p.product_id);
     var blocked = cartQuarry() && cartQuarry() !== p.quarry_id;
     var btn;
     if (!p.has_price) {
       btn = '<button type="button" class="wp-btn wp-btn-outline wp-btn-block" disabled>สอบถามราคา</button>';
       var oa = boot.company && boot.company.line_oa_id;
       if (oa) btn += '<a class="block text-center text-sm mt-2 underline text-[#0B234A]" target="_blank" rel="noopener" href="https://line.me/R/ti/p/' + encodeURIComponent(oa) + '">สอบถามทาง LINE</a>';
-    } else if (findCart(p.product_id)) {
-      btn = '<a href="#order" class="wp-btn wp-btn-primary wp-btn-block">' + U.icon('check') + 'อยู่ในรายการ — ไปสั่งซื้อ</a>';
+    } else if (it) {
+      /* อยู่ในตะกร้าแล้ว — แก้จำนวนได้ตรงนี้เลย ยอดในตะกร้าลอยเปลี่ยนตามทันที */
+      btn = '<div class="ix-incart"><div class="flex items-center justify-between gap-2">' +
+        '<span class="inline-flex items-center gap-1 font-display font-medium text-[#0B234A]">' + U.icon('check') + 'อยู่ในตะกร้าแล้ว</span>' +
+        '<button type="button" class="ix-link" data-act="rm" data-id="' + id + '" aria-label="นำ ' + esc(p.name) + ' ออกจากตะกร้า">นำออก</button></div>' +
+        '<div class="flex flex-wrap items-center gap-x-3 gap-y-2">' +
+        '<div class="flex items-center gap-2">' + qtyStepper(p, it.quantity, 'cart') + '<span class="wp-muted text-sm">' + esc(p.unit) + '</span></div>' +
+        '<div class="ml-auto text-right"><span class="font-semibold num" data-line="' + id + '">' + U.money(round2(U.num(it.quantity) * p.price_per_unit)) + '</span>' +
+        ' <span class="wp-muted text-sm">บาท</span></div></div>' + qtySteps(p, 'cart') + '</div>';
     } else if (blocked) {
       btn = '<button type="button" class="wp-btn wp-btn-outline wp-btn-block" disabled title="ออเดอร์เดียวรับหินได้จากโรงโม่เดียว">รับคนละโรงโม่ (สั่งแยกออเดอร์)</button>';
     } else {
-      btn = '<button type="button" class="wp-btn wp-btn-gold wp-btn-block" data-act="add" data-id="' + esc(p.product_id) + '">' + U.icon('plus') + 'เพิ่มลงรายการ</button>';
+      /* ยังไม่ได้ใส่ตะกร้า — พิมพ์จำนวน หรือกด +1/+10/+100/+1,000 แล้วกดใส่ตะกร้า (หรือ Enter)
+         ช่องว่าง = จำนวนขั้นต่ำ (แสดงเป็นตัวเลขจาง) เพื่อให้กด +10 แล้วได้ 10 พอดี ไม่ใช่ ขั้นต่ำ+10 */
+      var d = st.draft[p.product_id];
+      btn = '<div class="text-sm font-semibold text-slate-700 mb-1">จำนวนที่ต้องการ</div>' +
+        '<div class="flex items-center gap-2">' + qtyStepper(p, d === undefined ? '' : d, 'draft') + '<span class="wp-muted text-sm">' + esc(p.unit) + '</span></div>' +
+        qtySteps(p, 'draft') +
+        '<button type="button" class="wp-btn wp-btn-gold wp-btn-block mt-2" data-act="add" data-id="' + id + '">' + U.icon('cart') + 'ใส่ตะกร้า</button>';
     }
     var thumb = p.image_url && /^(https:\/\/|data:image\/)/.test(p.image_url)
       ? '<img src="' + esc(p.image_url) + '" alt="' + esc(p.name) + '" loading="lazy">' : stoneArt(p);
@@ -347,7 +513,7 @@
       ? '<div class="flex items-baseline gap-2 flex-wrap"><span class="font-display font-semibold text-2xl text-[#0B234A] num">' + U.money(p.price_per_unit) + '</span>' +
         '<span class="wp-muted">บาท/' + esc(p.unit) + '</span></div>' + (vatNote() ? '<div class="wp-muted text-xs">' + esc(vatNote()) + '</div>' : '')
       : '<div class="font-display font-medium text-lg text-slate-500">สอบถามราคา</div>';
-    return '<article class="wp-card ix-card">' +
+    return '<article class="wp-card ix-card' + (it ? ' on' : '') + '" data-card="' + id + '">' +
       '<div class="ix-thumb">' + thumb + (p.sku ? '<span class="ix-sku">' + esc(p.sku) + '</span>' : '') + '</div>' +
       '<div class="p-4 flex flex-col gap-2 flex-1">' +
       '<div class="flex items-start justify-between gap-2"><h3 class="font-display font-semibold text-lg text-[#0B234A] leading-snug">' + esc(p.name) + '</h3>' +
@@ -359,6 +525,19 @@
       '<span>ขั้นต่ำ ' + U.qty(p.min_order) + ' ' + esc(p.unit) + '</span>' +
       (p.quarry_name ? '<span class="inline-flex items-center gap-1">' + U.icon('map') + esc(p.quarry_name) + '</span>' : '') + '</div>' +
       '<div class="pt-1">' + btn + '</div></div></article>';
+  }
+
+  /** วาดการ์ดสินค้าใบเดียวใหม่ (หลังใส่/นำออกจากตะกร้า) — คืน false ถ้าไม่ได้อยู่หน้าแคตตาล็อก */
+  function refreshCard(id) {
+    var p = prodById[id];
+    var el = app.querySelector(sel('data-card', id));
+    if (!p || !el) return false;
+    el.outerHTML = productCard(p);
+    return true;
+  }
+  /** quarryBefore = โรงโม่ของตะกร้าก่อนเปลี่ยน: ถ้าเปลี่ยนไป การ์ดของโรงโม่อื่นต้องล็อก/ปลดล็อก จึงวาดใหม่ทั้งตาราง */
+  function refreshCatalog(id, quarryBefore) {
+    if (quarryBefore !== cartQuarry() && multiQuarry()) renderGrid(); else refreshCard(id);
   }
 
   function renderCats() {
@@ -504,38 +683,93 @@
   function cartRow(it) {
     var p = prodById[it.product_id];
     var id = esc(p.product_id);
-    return '<div class="py-3 flex flex-wrap items-center gap-3">' +
-      '<div class="flex-1" style="min-width:150px"><div class="font-display font-medium text-[#0B234A]">' + esc(p.name) + '</div>' +
+    /* มือถือ: ชื่อ + ปุ่มลบ อยู่บรรทัดบน, ช่องจำนวน + ยอด อยู่บรรทัดล่าง / จอกว้าง: เรียงแถวเดียว (ดู .ix-row) */
+    return '<div class="ix-row' + (st.flash[p.product_id] ? ' new' : '') + '" data-row="' + id + '">' +
+      '<div style="grid-area:info;min-width:0"><div class="font-display font-medium text-[#0B234A]">' + esc(p.name) + '</div>' +
       '<div class="wp-muted text-sm">' + (p.size_spec ? esc(p.size_spec) + ' • ' : '') + '<span class="num">' + U.money(p.price_per_unit) + '</span> บาท/' + esc(p.unit) +
       ' • ขั้นต่ำ ' + U.qty(p.min_order) + ' ' + esc(p.unit) + '</div></div>' +
-      '<div class="flex items-center gap-2"><div class="ix-qty">' +
-      '<button type="button" data-act="qty-dec" data-id="' + id + '" aria-label="ลดจำนวน ' + esc(p.name) + '">−</button>' +
-      '<input type="number" inputmode="decimal" step="any" min="' + esc(p.min_order) + '" value="' + esc(it.quantity) + '" data-qty="' + id + '" aria-label="จำนวน ' + esc(p.name) + '">' +
-      '<button type="button" data-act="qty-inc" data-id="' + id + '" aria-label="เพิ่มจำนวน ' + esc(p.name) + '">+</button>' +
-      '</div><span class="wp-muted text-sm">' + esc(p.unit) + '</span></div>' +
-      '<div class="text-right font-semibold num" style="width:7.5rem" data-line="' + id + '">' + U.money(round2(U.num(it.quantity) * p.price_per_unit)) + '</div>' +
-      '<button type="button" class="wp-x" data-act="rm" data-id="' + id + '" aria-label="ลบ ' + esc(p.name) + '">×</button></div>';
+      '<div class="flex items-center gap-2" style="grid-area:qty">' + qtyStepper(p, it.quantity, 'cart') + '<span class="wp-muted text-sm">' + esc(p.unit) + '</span></div>' +
+      '<div class="text-right" style="grid-area:line"><span class="font-semibold num" data-line="' + id + '">' + U.money(round2(U.num(it.quantity) * p.price_per_unit)) + '</span>' +
+      ' <span class="wp-muted text-sm">บาท</span></div>' +
+      qtySteps(p, 'cart', 'grid-area:steps;margin-top:0') +
+      '<button type="button" class="wp-x" style="grid-area:rm;justify-self:end" data-act="rm" data-id="' + id + '" aria-label="ลบ ' + esc(p.name) + '">×</button></div>';
   }
 
   function renderCartBox() {
     var box = byId('ix-cart');
     if (!box) return;
-    var html = cart.length
-      ? '<div class="flex flex-col divide-y divide-slate-200">' + cart.map(cartRow).join('') + '</div>'
-      : U.empty('🪨', 'ยังไม่ได้เลือกหิน', 'เลือกชนิดหินจากรายการด้านล่าง หรือดูรายละเอียดในแคตตาล็อก');
     var q = cartQuarry();
-    var options = boot.products.filter(function (p) { return p.has_price && !findCart(p.product_id) && (!q || p.quarry_id === q); });
-    if (options.length && cart.length < 10) {
-      html += '<div class="mt-4 flex flex-col sm:flex-row gap-2">' +
-        '<select class="wp-select" id="ix-add-select" aria-label="เลือกหินที่ต้องการเพิ่ม">' + options.map(function (p) {
-          return '<option value="' + esc(p.product_id) + '">' + esc(p.name + (p.size_spec ? ' (' + p.size_spec + ')' : '') + ' — ' + U.money(p.price_per_unit) + ' บาท/' + p.unit) + '</option>';
-        }).join('') + '</select>' +
-        '<button type="button" class="wp-btn wp-btn-outline" data-act="add-select">' + U.icon('plus') + 'เพิ่มรายการ</button></div>';
-    }
     var hasOther = q && boot.products.some(function (p) { return p.quarry_id !== q; });
-    html += '<div class="wp-help mt-2">' + (hasOther ? 'ออเดอร์เดียวรับหินได้จากโรงโม่เดียว — สินค้าจากโรงโม่อื่นกรุณาสั่งแยกออเดอร์ • ' : '') +
-      '<a class="underline" href="#home">ดูแคตตาล็อกทั้งหมด</a></div>';
-    box.innerHTML = html;
+    box.innerHTML = (cart.length
+      ? '<div class="flex flex-col divide-y divide-slate-200">' + cart.map(cartRow).join('') + '</div>'
+      : '<div class="wp-alert wp-alert-info mt-1">ยังไม่ได้เลือกหิน — แตะเลือกจากแคตตาล็อกด้านล่างได้เลย เลือกได้หลายรายการพร้อมกัน</div>') +
+      '<div id="ix-pick"></div>' +
+      '<div class="wp-help mt-2">' + (hasOther ? 'ออเดอร์เดียวรับหินได้จากโรงโม่เดียว — สินค้าจากโรงโม่อื่นกรุณาสั่งแยกออเดอร์ • ' : '') +
+      '<a class="underline" href="#home">ดูแคตตาล็อกแบบเต็ม</a></div>';
+    renderPicker();
+  }
+
+  /* ---- แคตตาล็อกย่อ: แสดงเฉพาะหินที่ยังไม่ได้เลือก แตะเลือกได้หลายรายการ แล้วเพิ่มทีเดียว ขยาย/หุบได้ ---- */
+  function pickOptions() {
+    return boot.products.filter(function (p) { return p.has_price && !findCart(p.product_id); });
+  }
+  /** โรงโม่ที่ออเดอร์นี้ผูกอยู่ (จากตะกร้า หรือจากรายการแรกที่แตะเลือกไว้) */
+  function pickQuarry() {
+    if (cartQuarry()) return cartQuarry();
+    for (var i = 0; i < boot.products.length; i++) {
+      if (st.pick[boot.products[i].product_id]) return boot.products[i].quarry_id;
+    }
+    return '';
+  }
+  function pickedIds() {
+    var q = pickQuarry();
+    return pickOptions().filter(function (p) { return st.pick[p.product_id] && (!q || p.quarry_id === q); })
+      .map(function (p) { return p.product_id; });
+  }
+  function pickIsOpen() { return st.pickOpen === null ? !cart.length : !!st.pickOpen; }
+
+  function pickTile(p, on, locked) {
+    var thumb = p.image_url && /^(https:\/\/|data:image\/)/.test(p.image_url)
+      ? '<img src="' + esc(p.image_url) + '" alt="" loading="lazy">' : stoneArt(p);
+    return '<button type="button" class="ix-tile' + (on ? ' on' : '') + '" data-act="pick" data-id="' + esc(p.product_id) + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
+      (locked ? ' disabled title="ออเดอร์เดียวรับหินได้จากโรงโม่เดียว"' : '') + '>' +
+      '<span class="ix-tile-th">' + thumb + '</span><span class="ix-tile-ck">' + U.icon('check') + '</span>' +
+      '<span class="ix-tile-bd"><span class="ix-tile-nm">' + esc(p.name) + '</span>' +
+      (p.size_spec ? '<span class="ix-tile-sp">' + esc(p.size_spec) + '</span>' : '') +
+      '<span class="ix-tile-pr"><span class="num">' + U.money(p.price_per_unit) + '</span> <span class="wp-muted" style="font-weight:400">บาท/' + esc(p.unit) + '</span></span>' +
+      (locked ? '<span class="ix-tile-sp">รับคนละโรงโม่ (สั่งแยกออเดอร์)</span>'
+        : multiQuarry() && p.quarry_name ? '<span class="ix-tile-sp">' + esc(p.quarry_name) + '</span>' : '') +
+      '</span></button>';
+  }
+
+  function renderPicker() {
+    var box = byId('ix-pick');
+    if (!box) return;
+    var opts = pickOptions();
+    if (cart.length >= 10) { box.innerHTML = '<div class="wp-help mt-3">ครบ 10 รายการต่อออเดอร์แล้ว หากต้องการหินชนิดอื่นเพิ่ม กรุณาสั่งแยกออเดอร์</div>'; return; }
+    if (!opts.length) { box.innerHTML = ''; return; }
+    var open = pickIsOpen();
+    var picked = pickedIds();
+    var q = pickQuarry();
+    var head = '<button type="button" class="ix-pick-head" data-act="pick-toggle" aria-expanded="' + (open ? 'true' : 'false') + '"' + (open ? ' aria-controls="ix-pick-body"' : '') + '>' +
+      '<span class="ix-pick-plus" aria-hidden="true">' + U.icon('plus') + '</span>' +
+      '<span class="min-w-0"><span class="font-medium" style="display:block">' + (cart.length ? 'เลือกหินเพิ่ม' : 'เลือกหินที่ต้องการ') + '</span>' +
+      '<span class="ix-pick-sub">ยังไม่ได้เลือก ' + opts.length + ' ชนิด' + (picked.length ? ' • เลือกไว้ ' + picked.length : '') + '</span></span>' +
+      '<span class="ix-pick-chev">' + (open ? 'ซ่อน' : 'แสดง') + U.icon('chevron') + '</span></button>';
+    var body = '';
+    if (open) {
+      body = '<div class="ix-pick-body" id="ix-pick-body">' +
+        '<div class="wp-help mb-2" style="margin-top:0">แตะที่หินเพื่อเลือก เลือกได้หลายรายการพร้อมกัน แล้วกดปุ่มเพิ่มด้านล่าง</div>' +
+        '<div class="ix-pick-grid">' + opts.map(function (p) {
+          return pickTile(p, !!st.pick[p.product_id] && (!q || p.quarry_id === q), !!q && p.quarry_id !== q);
+        }).join('') + '</div>' +
+        '<div class="mt-3 flex flex-wrap items-center gap-2">' +
+        '<button type="button" class="wp-btn wp-btn-gold" style="flex:1 1 14rem" data-act="pick-add"' + (picked.length ? '' : ' disabled') + '>' + U.icon('plus') +
+        (picked.length ? 'เพิ่ม ' + picked.length + ' รายการที่เลือก' : 'เพิ่มรายการที่เลือก') + '</button>' +
+        (picked.length ? '<button type="button" class="ix-link" data-act="pick-clear">ล้างที่เลือก</button>' : '') +
+        '</div></div>';
+    }
+    box.innerHTML = '<div class="ix-pick' + (open ? ' open' : '') + '">' + head + body + '</div>';
   }
 
   function renderSummary() {
@@ -742,6 +976,7 @@
         st.done = res;
         st.history = null;
         cart = [];
+        st.pick = {}; st.pickOpen = null; st.draft = {};
         saveCart();
         form.customer_note = '';
         form.scheduled_time_slot = '';
@@ -1054,15 +1289,76 @@
   }
 
   /* ================================================================== Events */
+  /** คืนโฟกัสให้ปุ่มเดิมหลังวาดบล็อกใหม่ (ผู้ใช้คีย์บอร์ดไม่หลุดตำแหน่ง) */
+  function refocus(selector) {
+    var el = app.querySelector(selector);
+    if (el && el.focus) { try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } }
+  }
+
+  /** ใส่ตะกร้าจากการ์ดหน้าแรก ด้วยจำนวนที่พิมพ์ไว้บนการ์ด */
+  function addFromCard(id, viaKeyboard) {
+    var p = prodById[id];
+    if (!p) return;
+    var inp = app.querySelector(sel('data-draft', id));
+    /* ช่องว่าง (ยังไม่ได้พิมพ์) = สั่งจำนวนขั้นต่ำ ตามตัวเลขจางที่แสดงในช่อง */
+    var want = inp && String(inp.value).trim() !== '' ? round2(U.num(inp.value)) : U.num(p.min_order);
+    if (want < p.min_order) {
+      U.toast(p.name + ' สั่งขั้นต่ำ ' + U.qty(p.min_order) + ' ' + p.unit, 'error');
+      st.draft[id] = p.min_order;
+      if (inp) { inp.value = p.min_order; inp.focus(); }
+      return;
+    }
+    var q0 = cartQuarry();
+    if (!addToCart(id, false, want)) return;
+    delete st.draft[id];
+    refreshCatalog(id, q0);
+    /* พิมพ์แล้วกด Enter: คงโฟกัสไว้ที่ช่องจำนวนของการ์ดเดิม / แตะปุ่ม: ไม่โฟกัสช่อง เพื่อไม่ให้คีย์บอร์ดมือถือเด้งขึ้น */
+    refocus(viaKeyboard ? sel('data-qty', id) : sel('data-card', id) + ' [data-act="rm"]');
+  }
+
+  app.addEventListener('keydown', function (ev) {
+    var t = ev.target;
+    if (ev.key !== 'Enter' || !t || !t.getAttribute) return;
+    if (t.hasAttribute('data-draft')) { ev.preventDefault(); addFromCard(t.getAttribute('data-draft'), true); }
+    else if (t.hasAttribute('data-qty')) { ev.preventDefault(); t.blur(); }   // ยืนยันจำนวน ไม่ส่งฟอร์มสั่งซื้อโดยไม่ตั้งใจ
+  });
+
+  /* แตะช่องจำนวนแล้วเลือกตัวเลขเดิมทั้งหมด — พิมพ์ทับได้ทันทีไม่ต้องลบก่อน */
+  var freshQty = null;   // ช่องจำนวนที่เพิ่งได้โฟกัสและยังไม่ได้พิมพ์
+  function isQtyInput(t) { return !!(t && t.getAttribute && (t.hasAttribute('data-qty') || t.hasAttribute('data-draft'))); }
+  function selectAll(t) { if (document.activeElement === t && t.select) { try { t.select(); } catch (e) { /* ignore */ } } }
+  app.addEventListener('focusin', function (ev) {
+    var t = ev.target;
+    if (!isQtyInput(t)) return;
+    freshQty = t;
+    setTimeout(function () { selectAll(t); }, 0);
+  });
+  app.addEventListener('focusout', function (ev) { if (ev.target === freshQty) freshQty = null; });
+  /* บางเบราว์เซอร์วางเคอร์เซอร์ใหม่ตอนปล่อยนิ้ว/เมาส์ ทำให้การเลือกหลุด — เลือกซ้ำอีกครั้งตอนคลิกแรกหลังได้โฟกัส */
+  app.addEventListener('click', function (ev) {
+    if (freshQty && ev.target === freshQty) { var t = freshQty; freshQty = null; selectAll(t); }
+  });
+
   app.addEventListener('click', function (ev) {
     var t = ev.target.closest ? ev.target.closest('[data-act]') : null;
     if (!t || !app.contains(t)) return;
     var act = t.getAttribute('data-act');
     var id = t.getAttribute('data-id');
     var it, p, i;
+    var q0;
     switch (act) {
       case 'add':
-        if (addToCart(id)) { renderGrid(); }
+        addFromCard(id, false);
+        break;
+      case 'draft-inc':
+      case 'draft-dec':
+      case 'draft-add':
+        /* ช่องว่างนับเป็น 0: กด +10 ได้ 10, กด + หรือ − ได้จำนวนขั้นต่ำ */
+        p = prodById[id];
+        var di = app.querySelector(sel('data-draft', id));
+        if (!p || !di) break;
+        st.draft[id] = clampQty(p, U.num(di.value) + stepOf(t, act));
+        di.value = st.draft[id];
         break;
       case 'cat':
         st.cat = t.getAttribute('data-cat') || '';
@@ -1074,19 +1370,50 @@
         break;
       case 'qty-inc':
       case 'qty-dec':
+      case 'qty-add':
         it = findCart(id); p = prodById[id];
         if (!it || !p) break;
-        it.quantity = round2(Math.max(p.min_order, Math.min(100000, U.num(it.quantity) + (act === 'qty-inc' ? 1 : -1))));
-        saveCart(); renderCartBox(); renderSummary();
+        it.quantity = clampQty(p, U.num(it.quantity) + stepOf(t, act));
+        saveCart(); syncQty(id);
         break;
       case 'rm':
+        q0 = cartQuarry();
         cart = cart.filter(function (x) { return x.product_id !== id; });
+        if (!cart.length) st.pickOpen = null;   // ตะกร้าว่าง → กลับไปเปิดแคตตาล็อกย่อให้เอง
         saveCart(); renderCartBox(); renderSummary();
+        refreshCatalog(id, q0);
+        if (st.route !== 'order') refocus(sel('data-card', id) + ' [data-act="add"]');
         if (isDelivery()) quoteFee();
         break;
-      case 'add-select':
-        var sel = byId('ix-add-select');
-        if (sel && addToCart(sel.value)) { renderCartBox(); renderSummary(); if (isDelivery()) quoteFee(); }
+      case 'pick-toggle':
+        st.pickOpen = !pickIsOpen();
+        renderPicker();
+        refocus('[data-act="pick-toggle"]');
+        break;
+      case 'pick':
+        if (st.pick[id]) delete st.pick[id];
+        else if (cart.length + pickedIds().length >= 10) { U.toast('สั่งได้สูงสุด 10 รายการต่อออเดอร์', 'error'); break; }
+        else st.pick[id] = 1;
+        renderPicker();
+        refocus('[data-act="pick"]' + sel('data-id', id));
+        break;
+      case 'pick-clear':
+        st.pick = {};
+        renderPicker();
+        refocus('[data-act="pick-toggle"]');
+        break;
+      case 'pick-add':
+        var added = pickedIds().filter(function (pid) { return addToCart(pid, true); });
+        st.pick = {};
+        if (!added.length) { renderPicker(); break; }
+        st.pickOpen = false;
+        added.forEach(function (pid) { st.flash[pid] = 1; });
+        renderCartBox(); renderSummary();
+        st.flash = {};
+        if (isDelivery()) quoteFee();
+        U.toast('เพิ่ม ' + added.length + ' รายการแล้ว — ระบุจำนวนที่ต้องการได้เลย', 'ok');
+        var row = app.querySelector(sel('data-row', added[0]));
+        if (row && row.scrollIntoView) row.scrollIntoView({ block: 'center', behavior: 'smooth' });
         break;
       case 'truck-pick':
         var tr = ((member && member.saved_trucks) || [])[Number(t.getAttribute('data-i'))];
@@ -1163,15 +1490,16 @@
     var t = ev.target;
     if (!t || !t.getAttribute) return;
     if (t.hasAttribute('data-search')) { st.q = t.value; renderGrid(); return; }
+    if (t === freshQty) freshQty = null;
+    if (t.hasAttribute('data-draft')) { st.draft[t.getAttribute('data-draft')] = t.value; return; }
     if (t.hasAttribute('data-qty')) {
       var id = t.getAttribute('data-qty');
       var it = findCart(id), p = prodById[id];
       if (it && p) {
         it.quantity = Math.max(U.num(t.value), 0);
-        var line = app.querySelector('[data-line="' + id.replace(/"/g, '') + '"]');
-        if (line) line.textContent = U.money(round2(it.quantity * p.price_per_unit));
         saveCartQuiet();
-        renderSummary();
+        syncQty(id, t);
+        renderFab();
       }
       return;
     }
@@ -1199,7 +1527,8 @@
         if (q < p.min_order) { q = p.min_order; U.toast(p.name + ' สั่งขั้นต่ำ ' + U.qty(p.min_order) + ' ' + p.unit, 'error'); }
         if (q > 100000) q = 100000;
         it.quantity = q;
-        saveCart(); renderCartBox(); renderSummary();
+        /* อัปเดตเฉพาะตัวเลข ไม่วาดรายการใหม่ — ปุ่มที่ผู้ใช้กำลังจะแตะถัดไปต้องไม่ถูกแทนที่กลางคัน */
+        saveCartQuiet(); syncQty(id); renderFab();
       }
       return;
     }

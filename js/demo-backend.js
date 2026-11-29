@@ -10,7 +10,8 @@
  */
 function createGasShim(root) {
   var isNode = typeof window === 'undefined';
-  var STORE_KEY = 'wpat_demo_db_v1';
+  var STORE_KEY = 'wpat_demo_db_v2';   // เพิ่มเลขรุ่นเมื่อโครงสร้างชีต/ค่าตั้งต้นเปลี่ยน — เบราว์เซอร์ที่มีข้อมูลเดโมรุ่นเก่าจะสร้างใหม่เอง
+  var OLD_STORE_KEYS = ['wpat_demo_db_v1'];
   var FILE_PREFIX = 'wpat_demo_file_';
   var state = { sheets: {}, order: [], props: {}, folders: {}, files: {}, seq: 1, outbox: [] };
   var memFiles = {};
@@ -20,6 +21,13 @@ function createGasShim(root) {
     try {
       var raw = localStorage.getItem(STORE_KEY);
       if (raw) { state = JSON.parse(raw); return true; }
+      // ยังไม่มีข้อมูลรุ่นปัจจุบัน: ล้างข้อมูลเดโมรุ่นเก่าและไฟล์ที่ค้างอยู่ (คืนพื้นที่ localStorage)
+      var stale = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (OLD_STORE_KEYS.indexOf(k) >= 0 || k.indexOf(FILE_PREFIX) === 0) stale.push(k);
+      }
+      stale.forEach(function (k2) { localStorage.removeItem(k2); });
     } catch (e) { /* ignore */ }
     return false;
   }
@@ -388,9 +396,26 @@ function createGasShim(root) {
       url = String(url);
       if (/^https:\/\/api(-data)?\.line\.me\//.test(url)) {
         if (/oauth2/.test(url)) return response(400, '{"error":"demo"}');
+        var apiPath = url.replace(/^https:\/\/api(-data)?\.line\.me/, '');
+        if (String((opts && opts.method) || 'get').toLowerCase() === 'get') {
+          // ข้อมูลกลุ่ม/โควตาแบบจำลอง (ไม่ลงกล่อง "LINE ที่ระบบส่ง"): กลุ่มเดโมมีสมาชิก 3 คน ชื่อกลุ่ม = รหัสกลุ่ม
+          var gm = apiPath.match(/^\/v2\/bot\/group\/([^/]+)\/(summary|members\/count)$/);
+          if (gm) {
+            var gid = decodeURIComponent(gm[1]);
+            return response(200, JSON.stringify(gm[2] === 'summary' ? { groupId: gid, groupName: gid } : { count: 3 }));
+          }
+          if (apiPath === '/v2/bot/message/quota') return response(200, '{"type":"limited","value":300}');
+          if (apiPath === '/v2/bot/message/quota/consumption') return response(200, JSON.stringify({ totalUsage: state.lineUsage || 0 }));
+          return response(404, '{}');
+        }
         var payload = null;
         try { payload = JSON.parse((opts && opts.payload) || 'null'); } catch (e) { payload = null; }
-        state.outbox.push({ at: Date.now(), api: url.replace(/^https:\/\/api(-data)?\.line\.me/, ''), payload: payload });
+        // นับโควตาแบบเดียวกับ LINE: Push/Multicast นับตามจำนวนผู้รับ (ส่งเข้ากลุ่ม = จำนวนสมาชิก) ส่วน Reply ไม่นับ
+        if (payload && /\/message\/(push|multicast)$/.test(apiPath)) {
+          var to = payload.to;
+          state.lineUsage = (state.lineUsage || 0) + (Array.isArray(to) ? to.length : (/^U/.test(String(to)) ? 1 : 3));
+        }
+        state.outbox.push({ at: Date.now(), api: apiPath, payload: payload });
         if (state.outbox.length > 40) state.outbox = state.outbox.slice(-40);
         return response(200, '{}');
       }
@@ -554,7 +579,8 @@ SCHEMA['Products'] = {
 SCHEMA['Quarries'] = {
   pk: 'quarry_id',
   cols: ['quarry_id', 'name', 'address', 'lat', 'lng', 'google_maps_url', 'contact_name',
-    'contact_phone', 'operating_hours', 'truck_rules', 'is_active'],
+    'contact_phone', 'operating_hours', 'truck_rules', 'is_active',
+    'line_group_id', 'line_group_name'],   // กลุ่ม LINE ของโรงโม่ (ระบบกรอกให้เมื่อผูกกลุ่มจากหน้าแอดมิน)
   enums: { is_active: BOOL_ }
 };
 
@@ -1578,6 +1604,10 @@ function buildRoutes_() {
     'admin.saveUser': r(SUP, apiAdminSaveUser_),
     'admin.settings': r(ADM, apiAdminSettings_),
     'admin.saveSetting': r(SUP, apiAdminSaveSetting_),
+    'admin.lineStatus': r(ADM, apiAdminLineStatus_),
+    'admin.linePair': r(SUP, function (p) { return LineGroups.createCode(p.target); }),
+    'admin.lineUnlink': r(SUP, apiAdminLineUnlink_),
+    'admin.lineTest': r(SUP, apiAdminLineTest_),
     'admin.files': r(ADM, apiAdminFiles_),
     'admin.dashboard': r(ADM, function (p, s) { return Analytics.dashboard(s.role); }),
     'admin.exportCsv': r(SUP, function (p) { return Analytics.exportCsv(p.type); }),
@@ -2107,11 +2137,47 @@ function apiAdminSaveSetting_(p, s) {
     fail_('FORBIDDEN', 'ค่านี้ระบบจัดการเอง แก้ไขผ่านหน้าเว็บไม่ได้');
   }
   var value = str_(p.setting_value, 2000);
-  if (row.category === 'FEATURE_FLAG') value = isTrue_(value) ? 'TRUE' : 'FALSE';
+  if (row.category === 'FEATURE_FLAG' || row.category === 'NOTIFY') value = isTrue_(value) ? 'TRUE' : 'FALSE';
   if (key === 'BASE_URL' && value && !/^https:\/\//i.test(value)) fail_('BAD_INPUT', 'BASE_URL ต้องขึ้นต้นด้วย https://');
   withLock_(function () { Settings.set(key, value); });
   if (key === 'BASE_URL') Docs.clearTemplateCache();
   return apiAdminSettings_(p, s);
+}
+
+/* ---------------- การแจ้งเตือน LINE: กลุ่มแอดมิน / กลุ่มโรงโม่ ---------------- */
+var NOTIFY_TOGGLES_ = ['NOTIFY_QUARRY_ON_CONFIRM', 'NOTIFY_QUARRY_EVENING_SUMMARY', 'NOTIFY_ADMIN_ON_COMPLETED', 'NOTIFY_CUSTOMER_EN_ROUTE'];
+
+/** สถานะการผูกกลุ่ม + โควตาข้อความ + ตัวเลือกเหตุการณ์ที่แจ้งเตือน (ไม่ส่ง Group ID ออกไปหน้าเว็บ) */
+function apiAdminLineStatus_(p, s) {
+  var st = LineGroups.status(isTrue_(p.fresh));
+  st.can_edit = s.role === ROLE.SUPER_ADMIN;
+  st.toggles = NOTIFY_TOGGLES_.map(function (k) {
+    var row = Db.findOne(SHEET.SETTINGS, 'setting_key', k) || {};
+    return { key: k, on: Settings.flag(k), description: row.description || '' };
+  });
+  return st;
+}
+
+function apiAdminLineUnlink_(p, s) {
+  LineGroups.unlink(p.target);
+  return apiAdminLineStatus_({ fresh: true }, s);
+}
+
+/** ส่งข้อความทดสอบเข้ากลุ่มที่ผูกไว้ (นับโควตาตามจำนวนสมาชิกกลุ่ม) */
+function apiAdminLineTest_(p) {
+  if (!Line.enabled()) fail_('LINE_NOT_CONFIGURED', 'ยังไม่ได้ตั้งค่า LINE Channel Access Token');
+  var t = LineGroups.target(p.target);
+  var groupId = LineGroups.get(t.key);
+  if (!groupId) fail_('LINE_NOT_LINKED', 'ยังไม่ได้ผูก' + t.label);
+  var msg = staffMessage_({
+    badge: 'ทดสอบแจ้งเตือน', icon: '🧪', title: 'ทดสอบการแจ้งเตือน — ' + t.label,
+    lines: ['ถ้าเห็นข้อความนี้ แปลว่ากลุ่มนี้รับแจ้งเตือนจากระบบ W PAT ได้แล้ว'],
+    buttons: [{ label: t.key === 'ADMIN' ? 'เปิดหน้าแอดมิน' : 'เปิดคิวโรงโม่', uri: staffLink_(Urls.page(t.key === 'ADMIN' ? 'admin.html' : 'quarry.html')), primary: true }]
+  });
+  if (!Line.push(groupId, [msg])) {
+    fail_('LINE_SEND_FAILED', 'ส่งไม่สำเร็จ — โควตาข้อความของเดือนนี้อาจเต็ม หรือ LINE OA ถูกนำออกจากกลุ่มแล้ว');
+  }
+  return { ok: true };
 }
 
 /* ---------------- คลังไฟล์ Drive ---------------- */
@@ -3449,7 +3515,8 @@ var DriveSvc = {
  *   - แผนที่/เวลาเปิด-ปิดโรงโม่
  *   - พิมพ์รหัสออเดอร์ WP-xxxxxx-xxxxx → สถานะล่าสุด + ลิงก์ติดตาม (และผูก LINE รับแจ้งเตือนให้อัตโนมัติ)
  *   - "คุยกับแอดมิน" → สลับเป็น HUMAN_MODE หยุดบอทชั่วคราวและแจ้งเตือนแอดมิน
- *   - คำสั่งช่วยตั้งค่า: "myid" (ดู LINE User ID), "groupid" (ดู Group ID ของกลุ่มแอดมิน)
+ *   - กลุ่มพนักงาน: เชิญบอทเข้ากลุ่ม แล้วพิมพ์ "ผูกกลุ่ม <รหัส 6 หลักจากหน้าแอดมิน>" เพื่อรับแจ้งเตือน (ดู LineGroups)
+ *   - คำสั่งช่วยตั้งค่า (สำรอง): "myid" (ดู LINE User ID), "groupid" (ดู Group ID)
  */
 
 var LineWebhook = {
@@ -3481,9 +3548,34 @@ var LineWebhook = {
         'สวัสดีครับ 🙏 ขอบคุณที่เพิ่ม W PAT CO.,LTD. เป็นเพื่อน\n' +
         'สั่งซื้อหินก่อสร้าง เช็กราคา และติดตามสถานะออเดอร์ได้จากเมนูด้านล่างเลยครับ')]);
     }
+    // ---- บอทถูกเชิญเข้ากลุ่มพนักงาน → บอกวิธีผูกกลุ่ม (Reply ไม่นับโควตา) ----
+    if (ev.type === 'join') {
+      return Line.reply(ev.replyToken, [{
+        type: 'text',
+        text: src.type === 'group'
+          ? 'สวัสดีครับ 🙏 บอทแจ้งเตือนของ W PAT เข้ากลุ่มแล้ว\n\n' +
+            'ขั้นต่อไป: ให้ผู้บริหารเปิด หน้าแอดมิน > ตั้งค่า > การแจ้งเตือน LINE กด "ผูกกลุ่ม" แล้วนำรหัส 6 หลักมาพิมพ์ในกลุ่มนี้ เช่น\nผูกกลุ่ม 123456\n\n' +
+            '(บอทจะไม่ตอบข้อความทั่วไปในกลุ่ม และจะไม่ส่งอะไรจนกว่าจะผูกกลุ่มสำเร็จ)'
+          : 'บอทแจ้งเตือนของ W PAT ใช้ได้กับ "กลุ่ม LINE" เท่านั้นครับ กรุณาสร้างกลุ่มแล้วเชิญบอทเข้ากลุ่มอีกครั้ง'
+      }]);
+    }
+    // ---- บอทถูกนำออกจากกลุ่ม → เลิกส่งแจ้งเตือนเข้ากลุ่มนั้น ----
+    if (ev.type === 'leave') {
+      if (src.groupId) LineGroups.onBotLeft(src.groupId);
+      return;
+    }
     if (ev.type !== 'message' || !ev.message || ev.message.type !== 'text') return;
     var text = String(ev.message.text || '').trim();
     var lower = text.toLowerCase();
+
+    // ---- ในกลุ่ม: รับเฉพาะคำสั่งผูกกลุ่ม  "ผูกกลุ่ม 123456"  (ต้องมีคำนำหน้า กันตัวเลขในบทสนทนาทั่วไป) ----
+    if (src.type === 'group' && src.groupId) {
+      var pm = text.match(/^(?:ผูกกลุ่ม|ผูก|wpat|link)\s*[:：#]?\s*(\d{6})$/i);
+      if (pm) {
+        var pr = LineGroups.pairFromGroup(pm[1], src.groupId);
+        return pr.text ? Line.reply(ev.replyToken, [{ type: 'text', text: pr.text }]) : false;
+      }
+    }
 
     // ---- คำสั่งช่วยตั้งค่า ----
     if (lower === 'myid') return Line.reply(ev.replyToken, [{ type: 'text', text: 'LINE User ID ของคุณ:\n' + userId }]);
@@ -3731,28 +3823,63 @@ function setupRichMenu() {
  *  - ทุกข้อความถึงลูกค้าแนบลิงก์ติดตามสถานะ (ทั้งปุ่มกดและ URL)
  *  - ปุ่มลัดตามบริบท: อัปโหลดสลิป / เปิดใบเสร็จ PDF / เปิดใบสั่งของ PDF / แชร์ลิงก์ให้คนขับ / รูปใบชั่ง
  *  - ค่าลับ LINE_CHANNEL_ACCESS_TOKEN อยู่ใน Script Properties
- *  หมายเหตุ: Push Message นับโควตาข้อความของ LINE OA (Reply Message ไม่นับ)
+ *
+ *  ช่องทางแจ้งเตือนพนักงาน (ใช้ LINE OA ตัวเดียวกับที่ลูกค้าใช้)
+ *   - กลุ่ม LINE แอดมิน 1 กลุ่ม  : ออเดอร์ใหม่ / สลิปรอตรวจ / รถไม่มาตามนัด / สรุปประจำวัน (มียอดเงิน)
+ *   - กลุ่ม LINE โรงโม่ 1 กลุ่มต่อโรงโม่ : แจ้งเตรียมหิน / รถกำลังมา / สรุปคิววันนี้-พรุ่งนี้ (ไม่มีข้อมูลราคา)
+ *   เชิญ OA เข้ากลุ่ม แล้วพิมพ์รหัสผูกกลุ่ม 6 หลักจากหน้าแอดมิน (ดู LineGroups) — เพิ่ม/ลดคนรับแจ้งเตือน = เชิญเข้า/ออกจากกลุ่ม
+ *
+ *  หมายเหตุโควตา: Push นับตามจำนวนผู้รับ (ส่งเข้ากลุ่ม 5 คน = 5 ข้อความ) ส่วน Reply ไม่นับ
  */
 
 var Line = {
   token: function () { return Secrets.get('LINE_CHANNEL_ACCESS_TOKEN'); },
   enabled: function () { return !!this.token(); },
 
-  _post: function (path, payload) {
-    if (!this.enabled()) return false;
+  /** เรียก Messaging API — คืน { ok, code, data } เสมอ (ไม่โยน error ออกไปรบกวนงานหลัก) */
+  _call: function (method, path, payload) {
+    if (!this.enabled()) return { ok: false, code: 0, data: null };
     try {
-      var res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/' + path, {
-        method: 'post', contentType: 'application/json',
-        headers: { Authorization: 'Bearer ' + this.token() },
-        payload: JSON.stringify(payload), muteHttpExceptions: true
-      });
-      var ok = res.getResponseCode() === 200;
-      if (!ok) console.warn('LINE ' + path + ' ล้มเหลว ' + res.getResponseCode() + ' ' + res.getContentText());
-      return ok;
+      var opt = { method: method, headers: { Authorization: 'Bearer ' + this.token() }, muteHttpExceptions: true };
+      if (payload !== undefined) { opt.contentType = 'application/json'; opt.payload = JSON.stringify(payload); }
+      var res = UrlFetchApp.fetch('https://api.line.me/v2/bot/' + path, opt);
+      var code = res.getResponseCode();
+      var data = null;
+      try { data = JSON.parse(res.getContentText() || 'null'); } catch (e) { data = null; }
+      if (code !== 200) console.warn('LINE ' + path + ' ล้มเหลว ' + code + ' ' + res.getContentText());
+      return { ok: code === 200, code: code, data: data };
     } catch (e) {
       console.error('LINE ' + path + ' error: ' + e);
-      return false;
+      return { ok: false, code: 0, data: null };
     }
+  },
+
+  _post: function (path, payload) {
+    return this._call('post', 'message/' + path, payload).ok;
+  },
+
+  /** ชื่อกลุ่ม + จำนวนสมาชิก (ไม่นับบอท) — ใช้แสดงในหน้าตั้งค่าและประมาณการโควตา */
+  groupInfo: function (groupId) {
+    var id = encodeURIComponent(String(groupId));
+    var s = this._call('get', 'group/' + id + '/summary');
+    var c = this._call('get', 'group/' + id + '/members/count');
+    return {
+      ok: s.ok,
+      name: s.ok && s.data ? String(s.data.groupName || '') : '',
+      members: c.ok && c.data ? num_(c.data.count) : 0
+    };
+  },
+
+  /** โควตาข้อความของเดือนนี้ — คืน null ถ้าอ่านไม่ได้ */
+  quota: function () {
+    var q = this._call('get', 'message/quota');
+    if (!q.ok || !q.data) return null;
+    var u = this._call('get', 'message/quota/consumption');
+    return {
+      limited: q.data.type === 'limited',
+      limit: num_(q.data.value),
+      used: u.ok && u.data ? num_(u.data.totalUsage) : null
+    };
   },
 
   push: function (to, messages) {
@@ -3832,6 +3959,224 @@ function flexBubble_(o) {
 function flexMessage_(alt, bubble) {
   return { type: 'flex', altText: String(alt).substring(0, 380), contents: bubble };
 }
+
+/**
+ * ลิงก์สำหรับพนักงาน — เปิดในเบราว์เซอร์หลักของเครื่อง (ไม่ใช่เบราว์เซอร์ในแอป LINE)
+ * เพื่อให้ยังล็อกอินค้างอยู่ และใช้กล้องสแกน QR / ถ่ายรูปใบชั่งได้ปกติ
+ */
+function staffLink_(url) {
+  url = String(url || '');
+  if (!/^https:\/\//.test(url)) return '';
+  var i = url.indexOf('#');
+  var base = i >= 0 ? url.substring(0, i) : url;
+  return base + (base.indexOf('?') >= 0 ? '&' : '?') + 'openExternalBrowser=1' + (i >= 0 ? url.substring(i) : '');
+}
+
+/**
+ * Flex Message สำหรับพนักงาน (กลุ่มแอดมิน / กลุ่มโรงโม่): หัวเรื่อง + รายการบรรทัด + ปุ่มเปิดหน้างาน
+ * บรรทัดที่ขึ้นต้นด้วย "→" คือสิ่งที่ต้องทำต่อ (แสดงตัวหนา)
+ * altText (ข้อความที่เด้งบนหน้าจอล็อก) ใส่หัวเรื่อง + บรรทัดแรก ๆ เพื่อให้อ่านรู้เรื่องโดยไม่ต้องเปิดแชท
+ */
+function staffMessage_(o) {
+  var MAX_LINES = 30;
+  var lines = (o.lines || []).map(String).filter(String);
+  var more = lines.length > MAX_LINES ? lines.length - MAX_LINES : 0;
+  if (more) lines = lines.slice(0, MAX_LINES).concat(['…และอีก ' + more + ' รายการ (ดูทั้งหมดในหน้าเว็บ)']);
+  var body = [{ type: 'text', text: String(o.title || '-').substring(0, 300), weight: 'bold', size: 'md', color: '#0B234A', wrap: true }];
+  lines.forEach(function (ln, i) {
+    var todo = ln.indexOf('→') === 0;
+    body.push({
+      type: 'text', text: ln.substring(0, 500), size: 'sm', wrap: true, margin: i === 0 ? 'md' : 'sm',
+      color: todo ? '#B45309' : '#1E293B', weight: todo ? 'bold' : 'regular'
+    });
+  });
+  var bubble = {
+    type: 'bubble',
+    header: {
+      type: 'box', layout: 'horizontal', backgroundColor: '#0B234A', paddingAll: '12px',
+      contents: [
+        { type: 'text', text: 'W PAT', color: '#FFFFFF', weight: 'bold', size: 'sm', flex: 3 },
+        { type: 'text', text: String(o.badge || 'แจ้งเตือน'), color: '#EAB338', weight: 'bold', size: 'sm', align: 'end', flex: 8, wrap: true }
+      ]
+    },
+    body: { type: 'box', layout: 'vertical', contents: body }
+  };
+  var buttons = (o.buttons || []).filter(function (b) { return b && b.uri && /^https:\/\//.test(b.uri); }).slice(0, 3)
+    .map(function (b) {
+      var btn = { type: 'button', height: 'sm', style: b.primary ? 'primary' : 'secondary', action: { type: 'uri', label: lineLabel_(b.label), uri: b.uri } };
+      if (b.primary) btn.color = '#0B234A';
+      return btn;
+    });
+  if (buttons.length) bubble.footer = { type: 'box', layout: 'vertical', spacing: 'sm', contents: buttons };
+  return flexMessage_((o.icon ? o.icon + ' ' : '') + String(o.title || '') + (lines.length ? '\n' + lines.slice(0, 4).join('\n') : ''), bubble);
+}
+
+/* ============================================================================
+ * LineGroups — ผูกกลุ่ม LINE ของพนักงานกับระบบด้วยรหัส 6 หลัก (ไม่ต้องคัดลอก Group ID เอง)
+ *   เป้าหมาย (target):  'ADMIN'  หรือ  'QUARRY:<quarry_id>'
+ *   1) ผู้บริหารกด "ผูกกลุ่ม" ในหน้าแอดมิน → ได้รหัส 6 หลัก (ใช้ได้ครั้งเดียว หมดอายุใน 15 นาที)
+ *   2) เชิญ LINE OA เข้ากลุ่ม แล้วพิมพ์  ผูกกลุ่ม 123456  ในกลุ่มนั้น
+ *   3) บอทตอบยืนยัน และกลุ่มเริ่มรับแจ้งเตือนทันที
+ *   กลุ่มหนึ่งผูกได้เป้าหมายเดียว — กันการผูกกลุ่มโรงโม่เป็นกลุ่มแอดมินโดยไม่ตั้งใจ (ข้อความแอดมินมียอดเงิน)
+ * ========================================================================== */
+var LineGroups = {
+  CODE_TTL: 900,      // รหัสผูกกลุ่มใช้ได้ 15 นาที
+  MAX_BAD_TRIES: 5,   // พิมพ์รหัสผิดได้ 5 ครั้งต่อกลุ่มใน 10 นาที
+
+  /** ตรวจและแปลงรหัสเป้าหมาย → { key, label, quarry } */
+  target: function (target) {
+    target = String(target || '');
+    if (target === 'ADMIN') return { key: 'ADMIN', label: 'กลุ่มแอดมิน', quarry: null };
+    var m = target.match(/^QUARRY:(.+)$/);
+    var q = m ? Db.findOne(SHEET.QUARRIES, 'quarry_id', m[1]) : null;
+    if (!q) fail_('BAD_INPUT', 'ไม่พบปลายทางการแจ้งเตือนที่เลือก');
+    return { key: 'QUARRY:' + q.quarry_id, label: 'กลุ่มโรงโม่ ' + q.name, quarry: q };
+  },
+
+  /** Group ID ที่ผูกไว้กับเป้าหมาย ('' = ยังไม่ผูก) */
+  get: function (target) {
+    if (target === 'ADMIN') return Settings.get('ADMIN_LINE_GROUP_ID', '');
+    var m = String(target || '').match(/^QUARRY:(.+)$/);
+    var q = m ? Db.findOne(SHEET.QUARRIES, 'quarry_id', m[1]) : null;
+    return q && q.line_group_id ? String(q.line_group_id) : '';
+  },
+
+  /** กลุ่มนี้ผูกกับเป้าหมายใดอยู่ ('' = ยังไม่ผูก) */
+  findByGroup: function (groupId) {
+    groupId = String(groupId || '');
+    if (!groupId) return '';
+    if (Settings.get('ADMIN_LINE_GROUP_ID', '') === groupId) return 'ADMIN';
+    var q = Db.findOne(SHEET.QUARRIES, 'line_group_id', groupId);
+    return q ? 'QUARRY:' + q.quarry_id : '';
+  },
+
+  /** สร้างรหัสผูกกลุ่ม (เรียกจากหน้าแอดมิน เฉพาะผู้บริหาร) */
+  createCode: function (target) {
+    var t = this.target(target);
+    var cache = CacheService.getScriptCache();
+    var code = '';
+    for (var i = 0; i < 5; i++) {
+      var n = parseInt(Utilities.getUuid().replace(/-/g, '').substring(0, 8), 16) % 1000000;
+      code = ('000000' + n).slice(-6);
+      if (!cache.get('linepair:' + code)) break;
+    }
+    cache.put('linepair:' + code, t.key, this.CODE_TTL);
+    return { code: code, command: 'ผูกกลุ่ม ' + code, expires_minutes: Math.round(this.CODE_TTL / 60), target: t.key, label: t.label };
+  },
+
+  /**
+   * มีคนพิมพ์รหัสในกลุ่ม LINE → ผูกกลุ่มนั้นกับเป้าหมายของรหัส
+   * คืน { ok, text } — text คือข้อความที่บอทตอบในกลุ่ม ('' = ไม่ตอบ)
+   */
+  pairFromGroup: function (code, groupId) {
+    var cache = CacheService.getScriptCache();
+    var badKey = 'linepair-bad:' + groupId;
+    var bad = Number(cache.get(badKey) || 0);
+    if (bad >= this.MAX_BAD_TRIES) return { ok: false, text: '' }; // เงียบไว้ กันเดารหัส
+    var target = cache.get('linepair:' + String(code));
+    if (!target) {
+      cache.put(badKey, String(bad + 1), 600);
+      return { ok: false, text: '❌ รหัสผูกกลุ่มไม่ถูกต้องหรือหมดอายุแล้ว\nสร้างรหัสใหม่ได้ที่ หน้าแอดมิน > ตั้งค่า > การแจ้งเตือน LINE' };
+    }
+    var t;
+    try { t = this.target(target); } catch (e) { return { ok: false, text: '❌ ไม่พบปลายทางของรหัสนี้แล้ว กรุณาสร้างรหัสใหม่' }; }
+    var current = this.findByGroup(groupId);
+    if (current && current !== t.key) {
+      return {
+        ok: false,
+        text: '⚠️ กลุ่มนี้ผูกเป็น "' + this.target(current).label + '" อยู่แล้ว\n' +
+          'กลุ่มหนึ่งรับแจ้งเตือนได้ประเภทเดียว (กันข้อมูลยอดเงินไปถึงฝ่ายโรงโม่)\nกรุณาใช้กลุ่มอื่น หรือยกเลิกการผูกเดิมในหน้าแอดมินก่อน'
+      };
+    }
+    cache.remove('linepair:' + String(code));
+    this.link(t.key, groupId);
+    var got = t.key === 'ADMIN'
+      ? 'ออเดอร์ใหม่ • สลิปรอตรวจ • รถไม่มาตามนัด • สรุปนัดรับประจำวัน\n⚠️ ข้อความในกลุ่มนี้มียอดเงิน — เชิญเฉพาะแอดมินและผู้บริหาร'
+      : 'แจ้งเตรียมหิน • รถกำลังมา/ถึงแล้ว • สรุปคิววันนี้และพรุ่งนี้\n(ไม่มีข้อมูลราคาและยอดเงิน)';
+    return { ok: true, target: t.key, text: '✅ ผูกกลุ่มนี้เป็น "' + t.label + '" เรียบร้อยแล้ว\nกลุ่มนี้จะได้รับ: ' + got };
+  },
+
+  /** บันทึกการผูก (อ่านชื่อกลุ่มจาก LINE มาเก็บไว้แสดงในหน้าตั้งค่า) */
+  link: function (target, groupId) {
+    var t = this.target(target);
+    var info = Line.groupInfo(groupId);
+    withLock_(function () {
+      if (t.key === 'ADMIN') {
+        Settings.set('ADMIN_LINE_GROUP_ID', String(groupId), 'LINE', 'Group ID ของกลุ่ม LINE แอดมิน (ระบบกรอกให้เมื่อผูกกลุ่มจากหน้าแอดมิน)');
+        Settings.set('ADMIN_LINE_GROUP_NAME', info.name || '', 'LINE', 'ชื่อกลุ่ม LINE แอดมิน (ระบบกรอกให้)');
+      } else {
+        Db.update(SHEET.QUARRIES, 'quarry_id', t.quarry.quarry_id, { line_group_id: String(groupId), line_group_name: info.name || '' });
+      }
+    });
+    CacheService.getScriptCache().remove('line-status');
+    return t;
+  },
+
+  /** ยกเลิกการผูก (บอทยังอยู่ในกลุ่ม แต่ระบบจะไม่ส่งแจ้งเตือนเข้ากลุ่มนั้นอีก) */
+  unlink: function (target) {
+    var t = this.target(target);
+    withLock_(function () {
+      if (t.key === 'ADMIN') {
+        Settings.set('ADMIN_LINE_GROUP_ID', '');
+        Settings.set('ADMIN_LINE_GROUP_NAME', '');
+      } else {
+        Db.update(SHEET.QUARRIES, 'quarry_id', t.quarry.quarry_id, { line_group_id: '', line_group_name: '' });
+      }
+    });
+    CacheService.getScriptCache().remove('line-status');
+    return t;
+  },
+
+  /** บอทถูกนำออกจากกลุ่ม → ล้างการผูกของกลุ่มนั้น และแจ้งทางอีเมลสำรอง (ถ้าตั้งไว้) */
+  onBotLeft: function (groupId) {
+    var target = this.findByGroup(groupId);
+    if (!target) return '';
+    var t = this.unlink(target);
+    var emails = Settings.get('ADMIN_NOTIFY_EMAILS', '');
+    if (emails) {
+      try {
+        MailApp.sendEmail({
+          to: emails, subject: '[W PAT] LINE OA ถูกนำออกจาก' + t.label,
+          body: 'ระบบจะไม่ส่งแจ้งเตือนเข้า "' + t.label + '" จนกว่าจะเชิญ LINE OA กลับเข้ากลุ่มและผูกกลุ่มใหม่ที่ หน้าแอดมิน > ตั้งค่า > การแจ้งเตือน LINE'
+        });
+      } catch (e) { console.warn('ส่งอีเมลแจ้งเตือนไม่สำเร็จ: ' + e); }
+    }
+    return target;
+  },
+
+  /** สถานะทั้งหมดสำหรับหน้าตั้งค่า (จำนวนสมาชิก/โควตาอ่านจาก LINE สด — แคช 5 นาที) */
+  status: function (fresh) {
+    var cache = CacheService.getScriptCache();
+    if (!fresh) {
+      var hit = cache.get('line-status');
+      if (hit) { try { return JSON.parse(hit); } catch (e) { /* อ่านใหม่ */ } }
+    }
+    var configured = Line.enabled();
+    function row(key, label, groupId, name) {
+      var info = configured && groupId ? Line.groupInfo(groupId) : { ok: false, name: '', members: 0 };
+      return {
+        target: key, label: label, linked: !!groupId,
+        group_name: (info.ok && info.name) || name || '',
+        members: info.members || 0,
+        reachable: !groupId || !configured ? null : info.ok   // false = บอทอาจถูกนำออกจากกลุ่มแล้ว
+      };
+    }
+    var out = {
+      configured: configured,
+      admin: row('ADMIN', 'กลุ่มแอดมิน', Settings.get('ADMIN_LINE_GROUP_ID', ''), Settings.get('ADMIN_LINE_GROUP_NAME', '')),
+      quarries: Db.where(SHEET.QUARRIES, function (q) { return isTrue_(q.is_active); }).map(function (q) {
+        var r = row('QUARRY:' + q.quarry_id, 'กลุ่มโรงโม่ ' + q.name, q.line_group_id ? String(q.line_group_id) : '', q.line_group_name);
+        r.quarry_id = q.quarry_id;
+        r.quarry_name = q.name;
+        return r;
+      }),
+      quota: configured ? Line.quota() : null,
+      email_backup: !!Settings.get('ADMIN_NOTIFY_EMAILS', '')
+    };
+    cache.put('line-status', JSON.stringify(out), 300);
+    return out;
+  }
+};
 
 var Notify = {
 
@@ -4000,39 +4345,55 @@ var Notify = {
     return Line.push(order.notify_line_user_id, [this.buildCustomerMessage(order, kind, extra)]);
   },
 
-  /** แจ้งเตือนแอดมิน/ผู้บริหาร: กลุ่ม LINE (ถ้าตั้งไว้) หรือ LINE รายบุคคล + อีเมลสำรอง */
-  admins: function (title, lines, url) {
-    var text = ('🔔 ' + title + '\n' + (lines || []).filter(String).join('\n') + (url ? '\n' + url : '')).substring(0, 4500);
+  /**
+   * แจ้งเตือนแอดมิน/ผู้บริหาร: เข้ากลุ่ม LINE แอดมิน (ถ้าผูกไว้) ไม่เช่นนั้นส่งรายบุคคลตาม LINE ID ในบัญชีผู้ใช้ + อีเมลสำรอง
+   * opts: { badge, icon, button, url }  — url = ลิงก์ของปุ่ม (ถ้าไม่ระบุใช้พารามิเตอร์ url)
+   */
+  admins: function (title, lines, url, opts) {
+    opts = opts || {};
+    lines = (lines || []).filter(String);
+    var link = opts.url || url || '';
+    var msg = staffMessage_({
+      badge: opts.badge || 'แจ้งแอดมิน', icon: opts.icon || '🔔', title: title, lines: lines,
+      buttons: [{ label: opts.button || 'เปิดหน้าแอดมิน', uri: staffLink_(link), primary: true }]
+    });
     var sent = false;
-    var groupId = Settings.get('ADMIN_LINE_GROUP_ID', '');
+    var groupId = LineGroups.get('ADMIN');
     if (groupId) {
-      sent = Line.push(groupId, [{ type: 'text', text: text }]) || sent;
+      sent = Line.push(groupId, [msg]) || sent;
     } else {
       var ids = Db.where(SHEET.USERS, function (u) {
         return isTrue_(u.is_active) && u.line_user_id && (u.role === ROLE.SUPER_ADMIN || u.role === ROLE.COORDINATOR);
       }).map(function (u) { return String(u.line_user_id); });
-      sent = Line.multicast(ids, [{ type: 'text', text: text }]) || sent;
+      sent = Line.multicast(ids, [msg]) || sent;
     }
     var emails = Settings.get('ADMIN_NOTIFY_EMAILS', '');
     if (emails) {
       try {
-        MailApp.sendEmail({ to: emails, subject: '[W PAT] ' + title, body: text });
+        MailApp.sendEmail({ to: emails, subject: '[W PAT] ' + title, body: (title + '\n' + lines.join('\n') + (link ? '\n' + link : '')).substring(0, 4500) });
         sent = true;
       } catch (e) { console.warn('ส่งอีเมลแจ้งเตือนไม่สำเร็จ: ' + e); }
     }
     return sent;
   },
 
-  /** แจ้งเตือนฝ่ายโรงโม่ (เฉพาะโรงโม่นั้น ๆ) — ไม่มีข้อมูลราคา */
-  quarryStaff: function (quarryId, title, lines) {
+  /**
+   * แจ้งเตือนฝ่ายโรงโม่ (เฉพาะโรงโม่นั้น ๆ): เข้ากลุ่ม LINE ของโรงโม่ (ถ้าผูกไว้) ไม่เช่นนั้นส่งรายบุคคล
+   * ห้ามใส่ราคา/ยอดเงินใน title และ lines — ฝ่ายโรงโม่ไม่มีสิทธิ์เห็นข้อมูลการเงิน
+   */
+  quarryStaff: function (quarryId, title, lines, opts) {
+    opts = opts || {};
+    var msg = staffMessage_({
+      badge: opts.badge || 'แจ้งโรงโม่', icon: opts.icon || '🚛', title: title, lines: (lines || []).filter(String),
+      buttons: [{ label: 'เปิดคิวโรงโม่', uri: staffLink_(Urls.page('quarry.html')), primary: true }]
+    });
+    var groupId = LineGroups.get('QUARRY:' + quarryId);
+    if (groupId) return Line.push(groupId, [msg]);
     var ids = Db.where(SHEET.USERS, function (u) {
       return isTrue_(u.is_active) && u.line_user_id && u.role === ROLE.QUARRY_STAFF && String(u.quarry_id) === String(quarryId);
     }).map(function (u) { return String(u.line_user_id); });
     if (!ids.length) return false;
-    var text = ('🚛 ' + title + '\n' + (lines || []).filter(String).join('\n')).substring(0, 4500);
-    var url = Urls.page('quarry.html');
-    if (url) text += '\n' + url;
-    return Line.multicast(ids, [{ type: 'text', text: text }]);
+    return Line.multicast(ids, [msg]);
   },
 
   /** แจ้งคนขับรถของร้าน (อนาคต — โหมด STORE_DELIVERY) */
@@ -4824,9 +5185,14 @@ function seedSettings_() {
     ['BASE_URL', '', 'URL', 'URL หน้าเว็บ GitHub Pages ไม่ต้องมี / ปิดท้าย เช่น https://username.github.io/wpat'],
     ['LIFF_ID', '', 'LINE', 'LIFF ID (ถ้าใช้ล็อกอินอัตโนมัติผ่าน LINE)'],
     ['LINE_LOGIN_CHANNEL_ID', '', 'LINE', 'Channel ID ของ LINE Login ที่ผูกกับ LIFF (ใช้ตรวจ ID Token)'],
-    ['ADMIN_LINE_GROUP_ID', '', 'LINE', 'Group ID ของกลุ่ม LINE แอดมิน (ถ้ามี) สำหรับรับแจ้งเตือน'],
-    ['ADMIN_NOTIFY_EMAILS', '', 'LINE', 'อีเมลแอดมินสำหรับรับแจ้งเตือนสำรอง (คั่นด้วย ,)'],
-    ['NOTIFY_CUSTOMER_EN_ROUTE', 'FALSE', 'LINE', 'TRUE = แจ้งลูกค้าเมื่อคนขับกด "กำลังเดินทาง" (ประหยัดโควตาข้อความให้ตั้ง FALSE)'],
+    ['ADMIN_LINE_GROUP_ID', '', 'LINE', 'Group ID ของกลุ่ม LINE แอดมิน (ระบบกรอกให้เมื่อผูกกลุ่มจากหน้าแอดมิน > ตั้งค่า)'],
+    ['ADMIN_LINE_GROUP_NAME', '', 'LINE', 'ชื่อกลุ่ม LINE แอดมิน (ระบบกรอกให้)'],
+    ['ADMIN_NOTIFY_EMAILS', '', 'LINE', 'อีเมลแอดมินสำหรับรับแจ้งเตือนสำรอง (คั่นด้วย ,) — ใช้เมื่อโควตาข้อความ LINE หมด'],
+    // ---- เลือกเหตุการณ์ที่จะแจ้งเตือน (เปิด/ปิดได้ในหน้าแอดมิน > ตั้งค่า > การแจ้งเตือน LINE) ----
+    ['NOTIFY_QUARRY_ON_CONFIRM', 'TRUE', 'NOTIFY', 'แจ้งโรงโม่ล่วงหน้าเมื่อแอดมินยืนยันออเดอร์ (ลูกค้ายังไม่ชำระเงิน) เพื่อวางแผนเตรียมหิน'],
+    ['NOTIFY_QUARRY_EVENING_SUMMARY', 'TRUE', 'NOTIFY', 'ส่งสรุปคิวของวันพรุ่งนี้ให้โรงโม่ทุกวันเวลา 17:00 น. (ยอดรวมหินที่ต้องเตรียม)'],
+    ['NOTIFY_ADMIN_ON_COMPLETED', 'FALSE', 'NOTIFY', 'แจ้งแอดมินทุกครั้งที่รถรับหินเสร็จ (ปิดไว้ระบบจะแจ้งเฉพาะเมื่อน้ำหนักต่างจากที่สั่งเกินเกณฑ์)'],
+    ['NOTIFY_CUSTOMER_EN_ROUTE', 'FALSE', 'NOTIFY', 'แจ้งลูกค้าเมื่อคนขับกด "กำลังเดินทางไปโรงโม่"'],
     // ---- Feature Flags ----
     ['ENABLE_STORE_DELIVERY', 'FALSE', 'FEATURE_FLAG', 'เปิดบริการจัดส่งหินโดยรถของร้าน (อนาคต)'],
     ['ENABLE_LOYALTY_POINTS', 'FALSE', 'FEATURE_FLAG', 'เปิดระบบสะสมคะแนนสมาชิก (อนาคต)'],
@@ -4982,7 +5348,7 @@ function seedMasterData_() {
  * 5) Time-based & Sheet Triggers
  * -------------------------------------------------------------------------- */
 function setupAutoTriggers() {
-  var handlers = ['jobPaymentReminder', 'jobPickupMorningAlert', 'jobStuckOrderDetector', 'jobCleanupSessions', 'onSheetEdit'];
+  var handlers = ['jobPaymentReminder', 'jobPickupMorningAlert', 'jobQuarryTomorrowSummary', 'jobStuckOrderDetector', 'jobCleanupSessions', 'onSheetEdit'];
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (handlers.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   });
@@ -4990,6 +5356,8 @@ function setupAutoTriggers() {
   ScriptApp.newTrigger('jobPaymentReminder').timeBased().everyHours(1).create();
   // Pickup Morning Alert — ทุกวัน 07:00 น.
   ScriptApp.newTrigger('jobPickupMorningAlert').timeBased().atHour(7).nearMinute(0).everyDays(1).inTimezone(APP.TZ).create();
+  // สรุปคิววันพรุ่งนี้ให้โรงโม่เตรียมหิน — ทุกวัน 17:00 น.
+  ScriptApp.newTrigger('jobQuarryTomorrowSummary').timeBased().atHour(17).nearMinute(0).everyDays(1).inTimezone(APP.TZ).create();
   // Stuck/Overdue Detector — ทุก 2 ชั่วโมง
   ScriptApp.newTrigger('jobStuckOrderDetector').timeBased().everyHours(2).create();
   // ล้าง Session หมดอายุ — ทุกวัน 03:00 น.
@@ -5198,7 +5566,7 @@ var TriggerHandlers = {
         'นัดรับ: ' + thaiDate_(order.scheduled_date) + ' ' + (order.scheduled_time_slot || ''),
         'ยอดรวม: ' + money_(order.total_amount) + ' บาท',
         '→ เข้าไปกด "ยืนยันรับคำสั่งซื้อ"'
-      ], Urls.page('admin.html'));
+      ], adminOrderUrl_(order), { badge: 'ออเดอร์ใหม่', icon: '🆕', button: 'เปิดออเดอร์นี้' });
       return Notify.customer(order, 'SUBMITTED');
     }
   },
@@ -5228,6 +5596,13 @@ var TriggerHandlers = {
       if (Settings.flag('ISSUE_INVOICE_ON_CONFIRM')) {
         var doc = Docs.issue(order, 'INVOICE', (ctx.actor || SYSTEM_ACTOR).id);
         Db.update(SHEET.DOCUMENTS, 'doc_id', doc.doc_id, { sent_to_customer_at: nowStr_() });
+      }
+      if (Settings.flag('NOTIFY_QUARRY_ON_CONFIRM')) {
+        // แจ้งล่วงหน้าให้โรงโม่วางแผน — ยังไม่ใช่คำสั่งให้ตัก (ลูกค้ายังไม่ชำระเงิน) และไม่มีข้อมูลราคา
+        Notify.quarryStaff(order.quarry_id, 'แจ้งล่วงหน้า ' + order.tracking_code, quarryOrderLines_(order).concat([
+          'สถานะ: รอลูกค้าชำระเงิน — ยังไม่ต้องตัก',
+          '→ ระบบจะแจ้ง "เตรียมหิน" อีกครั้งเมื่อยืนยันแล้ว'
+        ]), { badge: 'แจ้งล่วงหน้า (รอชำระเงิน)', icon: '🕒' });
       }
       return Notify.customer(order, 'CONFIRMED');
     }
@@ -5265,7 +5640,7 @@ var TriggerHandlers = {
         'ลูกค้า: ' + (order.company_name || order.customer_name),
         'ยอดที่ต้องชำระ: ' + money_(order.total_amount) + ' บาท',
         '→ เข้าไปตรวจสลิปและกด "ยืนยันรับเงิน"'
-      ], Urls.page('admin.html'));
+      ], adminOrderUrl_(order), { badge: 'สลิปรอตรวจ', icon: '💸', button: 'เปิดตรวจสลิป' });
       return false; // ไม่ส่ง Push หาลูกค้าในขั้นนี้ (ประหยัดโควตา) — หน้า Tracking แสดงสถานะให้แล้ว
     }
   },
@@ -5326,12 +5701,9 @@ var TriggerHandlers = {
     after: function (order) {
       var ok = Notify.customer(order, 'DOCS_ISSUED');
       if (ok) Docs.markSent(order.order_id, ['RECEIPT', 'PICKUP_ORDER'], 'sent_to_customer_at');
-      var sentQuarry = Notify.quarryStaff(order.quarry_id, 'คิวรถใหม่ ' + order.tracking_code, [
-        'ลูกค้า: ' + (order.company_name || order.customer_name),
-        'รายการ: ' + itemsText_(order.order_id),
-        'ทะเบียนรถ: ' + (order.truck_plate || '-'),
-        'นัดรับ: ' + thaiDate_(order.scheduled_date) + ' ' + (order.scheduled_time_slot || '')
-      ]);
+      var sentQuarry = Notify.quarryStaff(order.quarry_id, 'เตรียมหิน ' + order.tracking_code, quarryOrderLines_(order).concat([
+        '→ ยืนยันแล้ว เตรียมหินตามรายการได้เลย'
+      ]), { badge: 'ยืนยันแล้ว — เตรียมหิน', icon: '✅' });
       if (sentQuarry) Docs.markSent(order.order_id, ['QUARRY_DISPATCH'], 'sent_to_quarry_at');
       return ok;
     }
@@ -5349,7 +5721,7 @@ var TriggerHandlers = {
     after: function (order) {
       Notify.quarryStaff(order.quarry_id, 'รถกำลังเดินทางมา ' + order.tracking_code, [
         'ทะเบียนรถ: ' + (order.truck_plate || '-'), 'รายการ: ' + itemsText_(order.order_id)
-      ]);
+      ], { badge: 'รถกำลังมา', icon: '🚛' });
       return Settings.flag('NOTIFY_CUSTOMER_EN_ROUTE') ? Notify.customer(order, 'EN_ROUTE') : false;
     }
   },
@@ -5375,7 +5747,7 @@ var TriggerHandlers = {
       if (ctx.source !== 'QUARRY') {
         Notify.quarryStaff(order.quarry_id, 'รถถึงหน้าโรงโม่แล้ว ' + order.tracking_code, [
           'ทะเบียนรถ: ' + (order.truck_plate || '-'), 'รายการ: ' + itemsText_(order.order_id), '→ กด "รับรถเข้าตักหิน"'
-        ]);
+        ], { badge: 'รถถึงหน้าโรงโม่', icon: '📍' });
       }
       return Notify.customer(order, 'AT_QUARRY');
     }
@@ -5426,6 +5798,13 @@ var TriggerHandlers = {
     after: function (order, ctx, result, prep) {
       Docs.issue(order, 'DELIVERY_NOTE', (ctx.actor || SYSTEM_ACTOR).id); // ใบส่งสินค้า (น้ำหนักเข้า/ออก/สุทธิ)
       alertWeightVariance_(order, prep.net);
+      if (Settings.flag('NOTIFY_ADMIN_ON_COMPLETED')) {
+        Notify.admins('รถรับหินเสร็จแล้ว ' + order.tracking_code, [
+          'ลูกค้า: ' + (order.company_name || order.customer_name),
+          'รายการ: ' + itemsText_(order.order_id),
+          'น้ำหนักสุทธิ: ' + qty_(prep.net) + ' ตัน | ทะเบียนรถ: ' + (order.truck_plate || '-')
+        ], adminOrderUrl_(order), { badge: 'รับหินเสร็จ', icon: '📦', button: 'เปิดออเดอร์นี้' });
+      }
       if (result.to === STATUS.COMPLETED) {
         Crm.onOrderCompleted(order);
         return Notify.customer(order, 'COMPLETED');
@@ -5479,7 +5858,13 @@ var TriggerHandlers = {
         admin_notes: (order.admin_notes ? order.admin_notes + ' | ' : '') + 'ยกเลิก: ' + (reason || '-')
       };
     },
-    after: function (order, ctx) {
+    after: function (order, ctx, result) {
+      // โรงโม่ได้รับ "แจ้งล่วงหน้า" ไปแล้วตอนแอดมินยืนยัน → ต้องบอกด้วยว่าออเดอร์นี้ไม่มาแล้ว
+      if (Settings.flag('NOTIFY_QUARRY_ON_CONFIRM') && (result.from === STATUS.CONFIRMED || result.from === STATUS.SLIP_UPLOADED)) {
+        Notify.quarryStaff(order.quarry_id, 'ยกเลิกออเดอร์ ' + order.tracking_code, quarryOrderLines_(order).concat([
+          '→ ไม่ต้องเตรียมหินสำหรับออเดอร์นี้'
+        ]), { badge: 'ยกเลิกแล้ว', icon: '❌' });
+      }
       return Notify.customer(order, 'CANCELLED', { reason: str_(ctx.reason, 300) });
     }
   }
@@ -5517,6 +5902,35 @@ function assertDate_(s) {
   return s;
 }
 
+/** ลิงก์เปิดออเดอร์นี้ในหน้าแอดมินโดยตรง (ใช้รหัสภายในของออเดอร์ ไม่มีข้อมูลลูกค้าใน URL) */
+function adminOrderUrl_(order) {
+  var page = Urls.page('admin.html');
+  return page && order && order.order_id ? page + '?order=' + encodeURIComponent(order.order_id) : page;
+}
+
+/** บรรทัดข้อมูลออเดอร์สำหรับฝ่ายโรงโม่ — เฉพาะสิ่งที่ต้องใช้เตรียมหิน (ไม่มีราคา/ยอดเงิน) */
+function quarryOrderLines_(order) {
+  return [
+    'รายการ: ' + itemsText_(order.order_id),
+    'นัดรับ: ' + thaiDate_(order.scheduled_date) + (order.scheduled_time_slot ? ' ' + order.scheduled_time_slot + ' น.' : ''),
+    'ทะเบียนรถ: ' + (order.truck_plate || '-') + (order.driver_name ? ' (' + order.driver_name + ')' : ''),
+    'ลูกค้า: ' + (order.company_name || order.customer_name)
+  ];
+}
+
+/** ยอดรวมหินแต่ละชนิดของออเดอร์ชุดหนึ่ง เช่น ['หิน 3/4 60 ตัน', 'หินคลุก 20 ตัน'] */
+function quarryLoadTotals_(orders) {
+  var sum = {}, names = {}, keys = [];
+  orders.forEach(function (o) {
+    orderItems_(o.order_id).forEach(function (it) {
+      var key = String(it.product_id || it.product_name) + '|' + it.unit;
+      if (sum[key] === undefined) { sum[key] = 0; names[key] = [it.product_name, it.unit]; keys.push(key); }
+      sum[key] += num_(it.quantity);
+    });
+  });
+  return keys.map(function (k) { return names[k][0] + ' ' + qty_(round2_(sum[k])) + ' ' + names[k][1]; });
+}
+
 /** แจ้งแอดมินเมื่อน้ำหนักสุทธิจริงต่างจากปริมาณที่สั่ง (และชำระเงินไว้) เกินเกณฑ์ */
 function alertWeightVariance_(order, netWeight) {
   var v = weightVariance_(order, netWeight);
@@ -5525,7 +5939,7 @@ function alertWeightVariance_(order, netWeight) {
     'สั่ง ' + qty_(v.ordered) + ' ตัน | ชั่งได้ ' + qty_(v.net) + ' ตัน (' + (v.diff > 0 ? '+' : '') + qty_(v.diff) + ' ตัน)',
     'มูลค่าส่วนต่างก่อน VAT ประมาณ ' + (v.diff_amount > 0 ? '+' : '') + money_(v.diff_amount) + ' บาท',
     '→ กรุณาตรวจสอบและเคลียร์ส่วนต่างกับลูกค้า'
-  ], Urls.page('admin.html'));
+  ], adminOrderUrl_(order), { badge: 'น้ำหนักต่างจากที่สั่ง', icon: '⚖️', button: 'เปิดออเดอร์นี้' });
 }
 
 /** ส่วนต่างน้ำหนัก (คำนวณได้เมื่อออเดอร์มีสินค้าชนิดเดียว หน่วยเป็นตัน) */
@@ -5589,17 +6003,50 @@ function jobPickupMorningAlert() {
   });
   Object.keys(byQuarry).forEach(function (qid) {
     var list = byQuarry[qid].sort(function (a, b) { return String(a.scheduled_time_slot).localeCompare(String(b.scheduled_time_slot)); });
-    Notify.quarryStaff(qid, 'สรุปคิวรถวันนี้ ' + list.length + ' คัน (' + thaiDate_(today) + ')', list.map(function (o) {
-      return '• ' + (o.scheduled_time_slot || '-') + ' | ' + (o.truck_plate || '-') + ' | ' + itemsText_(o.order_id);
-    }));
+    Notify.quarryStaff(qid, 'สรุปคิวรถวันนี้ ' + list.length + ' คัน (' + thaiDate_(today) + ')',
+      ['รวมที่ต้องเตรียม: ' + quarryLoadTotals_(list).join(' • ')].concat(list.map(function (o) {
+        return '• ' + (o.scheduled_time_slot || '-') + ' | ' + (o.truck_plate || '-') + ' | ' + itemsText_(o.order_id);
+      })), { badge: 'สรุปคิววันนี้', icon: '🌅' });
   });
   var total = Object.keys(byQuarry).reduce(function (n, k) { return n + byQuarry[k].length; }, 0);
   if (total || unpaid.length) {
     Notify.admins('สรุปนัดรับหินวันนี้ (' + thaiDate_(today) + ')', [
       'พร้อมรับหิน: ' + total + ' คัน',
       unpaid.length ? 'ยังไม่ชำระ/รอยืนยัน: ' + unpaid.map(function (o) { return o.tracking_code; }).join(', ') : ''
-    ], Urls.page('admin.html'));
+    ], Urls.page('admin.html'), { badge: 'สรุปนัดรับวันนี้', icon: '🌅' });
   }
+}
+
+/**
+ * ทุกวัน 17:00 น.: สรุปคิวของ "วันพรุ่งนี้" ให้แต่ละโรงโม่ เพื่อเตรียมหินล่วงหน้า
+ * นับเฉพาะออเดอร์ที่ชำระเงินแล้ว (พร้อมรับหิน) และบอกจำนวนที่ยังรอชำระแยกไว้ — ไม่มีข้อมูลราคา
+ * คืนจำนวนโรงโม่ที่ส่งสรุปสำเร็จ
+ */
+function jobQuarryTomorrowSummary() {
+  if (!Settings.flag('NOTIFY_QUARRY_EVENING_SUMMARY')) return 0;
+  var tomorrow = fmtDate_(new Date(Date.now() + 86400000), 'yyyy-MM-dd');
+  var ready = {}, pending = {};
+  Db.where(SHEET.ORDERS, function (o) {
+    return !isTrue_(o.is_deleted) && String(o.scheduled_date) === tomorrow;
+  }).forEach(function (o) {
+    if (o.order_status === STATUS.PICKUP_ISSUED) (ready[o.quarry_id] = ready[o.quarry_id] || []).push(o);
+    else if (o.order_status === STATUS.CONFIRMED || o.order_status === STATUS.SLIP_UPLOADED) (pending[o.quarry_id] = pending[o.quarry_id] || []).push(o);
+  });
+  var sent = 0;
+  Object.keys(ready).concat(Object.keys(pending).filter(function (k) { return !ready[k]; })).forEach(function (qid) {
+    var list = (ready[qid] || []).sort(function (a, b) { return String(a.scheduled_time_slot).localeCompare(String(b.scheduled_time_slot)); });
+    var wait = pending[qid] || [];
+    var lines = [];
+    if (list.length) {
+      lines.push('รวมที่ต้องเตรียม: ' + quarryLoadTotals_(list).join(' • '));
+      list.forEach(function (o) { lines.push('• ' + (o.scheduled_time_slot || '-') + ' | ' + (o.truck_plate || '-') + ' | ' + itemsText_(o.order_id)); });
+    }
+    if (wait.length) lines.push('รอชำระเงินอีก ' + wait.length + ' ออเดอร์ (' + quarryLoadTotals_(wait).join(' • ') + ') — ยังไม่ยืนยัน');
+    var ok = Notify.quarryStaff(qid, 'คิวพรุ่งนี้ ' + list.length + ' คัน (' + thaiDate_(tomorrow) + ')', lines,
+      { badge: 'เตรียมหินสำหรับพรุ่งนี้', icon: '📋' });
+    if (ok) sent++;
+  });
+  return sent;
 }
 
 /** ทุก 2 ชม.: ออเดอร์เลยเวลานัดรับแล้วยังไม่เช็กอิน → แจ้งแอดมินโทรติดตาม (วันละครั้งต่อออเดอร์) */
@@ -5625,7 +6072,7 @@ function jobStuckOrderDetector() {
   var ok = Notify.admins('รถยังไม่เข้ารับหินตามนัด ' + overdue.length + ' รายการ', overdue.map(function (o) {
     return '• ' + o.tracking_code + ' | ' + (o.company_name || o.customer_name) + ' ' + o.phone + ' | นัด ' +
       thaiDate_(o.scheduled_date) + ' ' + (o.scheduled_time_slot || '') + ' | ' + (o.truck_plate || '-');
-  }).concat(['→ กรุณาโทรติดตามลูกค้า']), Urls.page('admin.html'));
+  }).concat(['→ กรุณาโทรติดตามลูกค้า']), Urls.page('admin.html'), { badge: 'รถไม่มาตามนัด', icon: '⏰' });
   overdue.forEach(function (o) {
     TriggerEngine.log(o, 'ON_OVERDUE_ALERT', 'เลยเวลานัดรับแล้วยังไม่เช็กอิน — แจ้งแอดมิน', false);
   });
@@ -5716,8 +6163,12 @@ function demoSeed_(root) {
 
   var quarry = Db.all(SHEET.QUARRIES)[0];
   Db.update(SHEET.QUARRIES, 'quarry_id', quarry.quarry_id, {
-    name: 'โรงโม่หินตัวอย่าง (เดโม)', address: 'ที่อยู่โรงโม่ตัวอย่าง จ.สระบุรี', contact_phone: '0800000000'
+    name: 'โรงโม่หินตัวอย่าง (เดโม)', address: 'ที่อยู่โรงโม่ตัวอย่าง จ.สระบุรี', contact_phone: '0800000000',
+    // เดโม: ผูกกลุ่ม LINE ไว้ให้แล้ว เพื่อให้เห็นข้อความแจ้งเตือนในปุ่ม "LINE ที่ระบบส่ง" (รหัสกลุ่มจำลอง = ชื่อกลุ่ม)
+    line_group_id: 'กลุ่ม LINE โรงโม่ (เดโม)', line_group_name: 'กลุ่ม LINE โรงโม่ (เดโม)'
   });
+  Settings.set('ADMIN_LINE_GROUP_ID', 'กลุ่ม LINE แอดมิน (เดโม)');
+  Settings.set('ADMIN_LINE_GROUP_NAME', 'กลุ่ม LINE แอดมิน (เดโม)');
 
   var prices = { R01: 380, R02: 420, R03: 430, R04: 290, R05: 260, R06: 350, R07: 330 };
   Object.keys(prices).forEach(function (sku) {
@@ -5906,6 +6357,7 @@ root.WPAT_DEMO = {
     resetCaches_();
     demoSeed_(root);
     resetCaches_();
+    __S._demo.state().lineUsage = 0;   // ข้อความที่เกิดระหว่างสร้างข้อมูลตัวอย่างไม่นับเป็นโควตาของเดือนนี้
     __S._demo.save();
   },
   /** เรียก API แบบเดียวกับ Web App จริง (ผ่าน doPost) */
@@ -5924,7 +6376,10 @@ root.WPAT_DEMO = {
   },
   runJob: function (name) {
     resetCaches_();
-    var jobs = { jobPaymentReminder: jobPaymentReminder, jobPickupMorningAlert: jobPickupMorningAlert, jobStuckOrderDetector: jobStuckOrderDetector, jobCleanupSessions: jobCleanupSessions };
+    var jobs = {
+      jobPaymentReminder: jobPaymentReminder, jobPickupMorningAlert: jobPickupMorningAlert, jobQuarryTomorrowSummary: jobQuarryTomorrowSummary,
+      jobStuckOrderDetector: jobStuckOrderDetector, jobCleanupSessions: jobCleanupSessions
+    };
     if (!jobs[name]) throw new Error('unknown job ' + name);
     var r = jobs[name]();
     __S._demo.save();

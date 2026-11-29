@@ -838,11 +838,16 @@
   function renderSettings(d) {
     if (S.view !== 'settings') return;
     var groups = {};
-    d.settings.forEach(function (s) { (groups[s.category] = groups[s.category] || []).push(s); });
+    d.settings.forEach(function (s) {
+      // ตัวเลือกแจ้งเตือนและการผูกกลุ่ม LINE จัดการในการ์ด "การแจ้งเตือน LINE" ด้านบน
+      if (s.category === 'NOTIFY' || s.setting_key === 'ADMIN_LINE_GROUP_ID' || s.setting_key === 'ADMIN_LINE_GROUP_NAME') return;
+      (groups[s.category] = groups[s.category] || []).push(s);
+    });
     var order = Object.keys(CAT_LABEL).filter(function (k) { return groups[k]; }).concat(Object.keys(groups).filter(function (k) { return !CAT_LABEL[k]; }));
     document.getElementById('s-body').innerHTML =
       '<div class="grid sm:grid-cols-2 gap-3 mb-4"><div class="wp-alert ' + (d.line_configured ? 'wp-alert-ok' : 'wp-alert-warn') + '">LINE Messaging API: <b>' + (d.line_configured ? 'เชื่อมต่อแล้ว' : 'ยังไม่ได้ตั้ง Channel Access Token') + '</b><div class="text-xs">ค่าลับเก็บใน Script Properties ของ Apps Script (ไม่แสดงบนหน้าเว็บ)</div></div>' +
       '<div class="wp-card wp-card-pad flex items-center gap-3"><div class="flex-1"><b>บัญชีของฉัน</b><div class="wp-muted text-sm">' + esc(me.username) + ' • ' + esc(WPAuth.ROLE_LABEL[me.role]) + '</div></div><button class="wp-btn wp-btn-outline wp-btn-sm" type="button" id="chg-pass">เปลี่ยนรหัสผ่าน</button></div></div>' +
+      '<section class="wp-card wp-card-pad mb-4" id="s-line">' + skeleton(2) + '</section>' +
       order.map(function (cat) {
         return '<section class="wp-card wp-card-pad mb-4"><div class="wp-card-title mb-3">' + esc(CAT_LABEL[cat] || cat) + '</div><div class="divide-y">' + groups[cat].map(function (s) {
           var ctl;
@@ -857,6 +862,7 @@
         }).join('') + '</div></section>';
       }).join('');
     document.getElementById('chg-pass').addEventListener('click', changePassword);
+    loadLineCard(false);
     U.qsa('[data-flag]', viewEl).forEach(function (b) {
       b.addEventListener('click', function () {
         var on = b.getAttribute('aria-checked') !== 'true', key = b.getAttribute('data-flag');
@@ -874,6 +880,144 @@
       });
     });
   }
+  /* ---- การแจ้งเตือน LINE: กลุ่มแอดมิน / กลุ่มโรงโม่ (ผูกด้วยรหัส 6 หลักที่พิมพ์ในกลุ่ม) ---- */
+  var NOTIFY_LABEL = {
+    NOTIFY_QUARRY_ON_CONFIRM: ['แจ้งโรงโม่ล่วงหน้าตั้งแต่แอดมินยืนยันออเดอร์', 'ลูกค้ายังไม่ชำระเงิน — ข้อความระบุชัดว่า "ยังไม่ต้องตัก" และถ้าออเดอร์ถูกยกเลิกระบบจะแจ้งโรงโม่ให้ด้วย'],
+    NOTIFY_QUARRY_EVENING_SUMMARY: ['สรุปคิวของวันพรุ่งนี้ให้โรงโม่ทุกวัน 17:00 น.', 'บอกยอดรวมหินแต่ละชนิดที่ต้องเตรียม และรายการรถตามช่วงเวลา'],
+    NOTIFY_ADMIN_ON_COMPLETED: ['แจ้งแอดมินทุกครั้งที่รถรับหินเสร็จ', 'ปิดไว้: แจ้งเฉพาะเมื่อน้ำหนักจริงต่างจากที่สั่งเกินเกณฑ์'],
+    NOTIFY_CUSTOMER_EN_ROUTE: ['แจ้งลูกค้าเมื่อคนขับกด "กำลังเดินทางไปโรงโม่"', 'ลูกค้าได้รับแจ้งขั้นหลัก ๆ อยู่แล้ว (รับออเดอร์ ยืนยันยอด ออกเอกสาร รถเข้าโรงโม่ รับหินเสร็จ)']
+  };
+  var GROUP_GETS = {
+    ADMIN: 'ออเดอร์ใหม่ • สลิปรอตรวจ • รถไม่มาตามนัด • น้ำหนักต่างจากที่สั่ง • สรุปนัดรับทุกเช้า — มียอดเงิน',
+    QUARRY: 'แจ้งเตรียมหิน • รถกำลังมา/ถึงแล้ว • สรุปคิววันนี้ (07:00) และพรุ่งนี้ (17:00) — ไม่มีราคาและยอดเงิน'
+  };
+  function loadLineCard(fresh) {
+    return api('admin.lineStatus', { fresh: !!fresh }).then(renderLineCard, function (e) {
+      var box = document.getElementById('s-line');
+      if (box) box.innerHTML = '<div class="wp-card-title mb-2">🔔 การแจ้งเตือน LINE</div><div class="wp-alert wp-alert-warn">โหลดสถานะไม่สำเร็จ: ' + esc(e.message || '') + '</div>';
+    });
+  }
+  function renderLineCard(st) {
+    var box = document.getElementById('s-line');
+    if (!box || S.view !== 'settings') return;
+    var canEdit = st.can_edit;
+    function groupRow(g) {
+      var isAdmin = g.target === 'ADMIN';
+      var t = esc(g.target);
+      var badge = !g.linked ? '<span class="wp-badge wp-badge-slate">ยังไม่ได้ผูกกลุ่ม</span>'
+        : g.reachable === false ? '<span class="wp-badge wp-badge-red">ติดต่อกลุ่มไม่ได้ — LINE OA อาจถูกนำออกจากกลุ่ม</span>'
+          : '<span class="wp-badge wp-badge-green">ผูกแล้ว</span> <span class="text-sm">' + esc(g.group_name || 'กลุ่ม LINE') + (g.members ? ' • ' + esc(g.members) + ' คน' : '') + '</span>';
+      var btns = !canEdit ? '' : g.linked
+        ? '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-line-test="' + t + '"' + (st.configured ? '' : ' disabled') + '>ส่งข้อความทดสอบ</button>' +
+          '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-line-pair="' + t + '" data-label="' + esc(g.label) + '"' + (st.configured ? '' : ' disabled') + '>เปลี่ยนกลุ่ม</button>' +
+          '<button class="wp-btn wp-btn-danger wp-btn-sm" type="button" data-line-unlink="' + t + '" data-label="' + esc(g.label) + '">ยกเลิกการผูก</button>'
+        : '<button class="wp-btn wp-btn-gold wp-btn-sm" type="button" data-line-pair="' + t + '" data-label="' + esc(g.label) + '"' + (st.configured ? '' : ' disabled') + '>' + U.icon('plus') + 'ผูกกลุ่ม</button>';
+      return '<div class="py-3 flex flex-wrap items-center gap-3"><div class="flex-1" style="min-width:240px">' +
+        '<div class="font-display font-medium text-[#0B234A]">' + esc(g.label) + '</div>' +
+        '<div class="wp-muted text-sm">ได้รับ: ' + esc(isAdmin ? GROUP_GETS.ADMIN : GROUP_GETS.QUARRY) + '</div>' +
+        '<div class="mt-1">' + badge + '</div></div><div class="flex flex-wrap gap-2">' + btns + '</div></div>';
+    }
+    var quota = '';
+    if (st.quota) {
+      var used = st.quota.used === null ? null : U.num(st.quota.used);
+      var lim = U.num(st.quota.limit);
+      var pct = st.quota.limited && lim > 0 && used !== null ? Math.min(100, Math.round(used / lim * 100)) : 0;
+      quota = '<div class="mt-3 rounded-xl border border-slate-200 p-3"><div class="flex flex-wrap justify-between gap-2 text-sm"><b>ข้อความ LINE ที่ใช้ไปเดือนนี้</b>' +
+        '<span class="num">' + (used === null ? '—' : U.qty(used)) + (st.quota.limited ? ' / ' + U.qty(lim) + ' ข้อความ' : ' ข้อความ (ไม่จำกัด)') + '</span></div>' +
+        (st.quota.limited ? '<div class="mt-2 h-2 rounded-full bg-slate-200 overflow-hidden" role="img" aria-label="ใช้ไป ' + pct + '%"><div style="height:100%;width:' + pct + '%;background:' + (pct >= 90 ? '#DC2626' : pct >= 70 ? '#EAB338' : '#0B234A') + '"></div></div>' : '') +
+        '<div class="wp-muted text-xs mt-2">LINE นับตามจำนวนผู้รับ: ส่งเข้ากลุ่ม 5 คน = 5 ข้อความ • ข้อความที่บอทตอบกลับในแชทไม่นับ' +
+        lineEstimate(st) + '</div></div>';
+    }
+    box.innerHTML = '<div class="wp-card-title mb-1">🔔 การแจ้งเตือน LINE ถึงแอดมินและโรงโม่</div>' +
+      '<p class="wp-muted text-sm m-0">ใช้ LINE OA ตัวเดียวกับที่ลูกค้าใช้ — สร้างกลุ่ม LINE แล้วเชิญ OA เข้ากลุ่ม จะเพิ่มหรือลดคนรับแจ้งเตือนก็แค่เชิญเข้าหรือนำออกจากกลุ่ม ไม่ต้องตั้งค่าในระบบ</p>' +
+      (st.configured ? '' : '<div class="wp-alert wp-alert-warn mt-3">ยังไม่ได้เชื่อม LINE OA กับระบบ (ตั้ง Channel Access Token ใน Apps Script ตามคู่มือติดตั้ง) — ผูกกลุ่มได้หลังเชื่อมแล้ว</div>') +
+      quota +
+      '<div class="divide-y mt-2">' + groupRow(st.admin) + st.quarries.map(groupRow).join('') + '</div>' +
+      '<div class="mt-2 pt-3 border-t border-slate-200"><div class="font-display font-medium text-[#0B234A] mb-1">เลือกเหตุการณ์ที่จะแจ้งเตือนเพิ่ม</div><div class="divide-y">' +
+      st.toggles.map(function (tg) {
+        var lb = NOTIFY_LABEL[tg.key] || [tg.key, tg.description];
+        return '<div class="py-3 flex items-center gap-3"><div class="flex-1"><div class="font-medium text-sm">' + esc(lb[0]) + '</div><div class="wp-muted text-sm">' + esc(lb[1]) + '</div></div>' +
+          '<button type="button" class="switch" role="switch" aria-checked="' + (tg.on ? 'true' : 'false') + '" data-notify="' + esc(tg.key) + '"' + (canEdit ? '' : ' disabled') + ' aria-label="' + esc(lb[0]) + '"></button></div>';
+      }).join('') + '</div></div>' +
+      '<div class="wp-muted text-xs mt-2">ช่องทางสำรองเมื่อโควตา LINE หมด: ' + (st.email_backup ? 'ส่งอีเมลถึงแอดมินด้วย (ตั้งไว้แล้ว)' : 'ยังไม่ได้ตั้งอีเมลสำรอง — กรอก ADMIN_NOTIFY_EMAILS ในหมวด "LINE & การแจ้งเตือน" ด้านล่าง') + '</div>';
+
+    U.qsa('[data-line-pair]', box).forEach(function (b) {
+      b.addEventListener('click', function () { linePair(b.getAttribute('data-line-pair'), b.getAttribute('data-label'), b); });
+    });
+    U.qsa('[data-line-test]', box).forEach(function (b) {
+      b.addEventListener('click', function () {
+        U.busy(b, api('admin.lineTest', { target: b.getAttribute('data-line-test') }).then(function () { U.toast('ส่งข้อความทดสอบเข้ากลุ่มแล้ว', 'ok'); })).catch(fail);
+      });
+    });
+    U.qsa('[data-line-unlink]', box).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var label = b.getAttribute('data-label');
+        U.confirm({ title: 'ยกเลิกการผูก' + label, message: 'ระบบจะหยุดส่งแจ้งเตือนเข้ากลุ่มนี้ (LINE OA ยังอยู่ในกลุ่ม นำออกเองได้ในแอป LINE)', okText: 'ยกเลิกการผูก', danger: true }).then(function (yes) {
+          if (!yes) return;
+          U.busy(b, api('admin.lineUnlink', { target: b.getAttribute('data-line-unlink') }).then(function (st2) { renderLineCard(st2); U.toast('ยกเลิกการผูกแล้ว', 'ok'); })).catch(fail);
+        });
+      });
+    });
+    U.qsa('[data-notify]', box).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var on = b.getAttribute('aria-checked') !== 'true';
+        b.disabled = true;
+        api('admin.saveSetting', { setting_key: b.getAttribute('data-notify'), setting_value: on ? 'TRUE' : 'FALSE' }).then(function () {
+          U.toast(on ? 'เปิดการแจ้งเตือนนี้แล้ว' : 'ปิดการแจ้งเตือนนี้แล้ว', 'ok');
+          return loadLineCard(false);
+        }).catch(function (e) { b.disabled = false; fail(e); });
+      });
+    });
+  }
+  /** ประมาณการจำนวนข้อความต่อ 1 ออเดอร์ จากจำนวนสมาชิกกลุ่มที่ผูกอยู่ (ช่วยเลือกแพ็กเกจ LINE OA) */
+  function lineEstimate(st) {
+    var a = st.admin.linked ? U.num(st.admin.members) : 0;
+    var q = 0;
+    st.quarries.forEach(function (g) { if (g.linked) q = Math.max(q, U.num(g.members)); });
+    if (!a && !q) return '';
+    var heads = st.toggles.some(function (tg) { return tg.key === 'NOTIFY_QUARRY_ON_CONFIRM' && tg.on; }) ? 2 : 1;
+    var total = 2 * a + heads * q + 5;
+    return '<br>ประมาณการ: 1 ออเดอร์ใช้ราว <b class="num">' + total + '</b> ข้อความ (กลุ่มแอดมิน 2 ครั้ง × ' + a + ' คน + กลุ่มโรงโม่ ' + heads + ' ครั้ง × ' + q + ' คน + ลูกค้าราว 5 ครั้ง) ไม่รวมสรุปประจำวัน';
+  }
+  function linePair(target, label, btn) {
+    U.busy(btn, api('admin.linePair', { target: target })).then(function (p) {
+      var isAdmin = target === 'ADMIN';
+      var m = U.modal({
+        title: 'ผูก' + label,
+        html: '<ol class="pl-5 list-decimal space-y-3 m-0">' +
+          '<li>เปิดแอป LINE สร้างกลุ่มใหม่ (หรือใช้กลุ่มที่มีอยู่) แล้ว<b>เชิญ LINE OA ของร้านเข้ากลุ่ม</b>' +
+          (isAdmin ? '<div class="wp-alert wp-alert-warn mt-2 text-sm">ข้อความในกลุ่มนี้มียอดเงินและข้อมูลลูกค้า — เชิญเฉพาะแอดมินและผู้บริหาร</div>'
+            : '<div class="wp-muted text-sm mt-1">กลุ่มนี้สำหรับพนักงานโรงโม่ ข้อความไม่มีราคาและยอดเงิน</div>') + '</li>' +
+          '<li>พิมพ์ข้อความนี้ลงในกลุ่ม<div class="mt-2 flex flex-wrap items-center gap-2"><span class="num font-display font-semibold text-xl px-3 py-2 rounded-xl" style="background:#FDF6E3;border:2px dashed #EAB338;color:#0B234A">' + esc(p.command) + '</span>' +
+          '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-copy>' + U.icon('copy') + 'คัดลอก</button></div>' +
+          '<div class="wp-muted text-sm mt-1">รหัสใช้ได้ครั้งเดียว หมดอายุใน ' + esc(p.expires_minutes) + ' นาที</div></li>' +
+          '<li>บอทจะตอบในกลุ่มว่า <b>"ผูกกลุ่มนี้…เรียบร้อยแล้ว"</b> จากนั้นกดปุ่มตรวจสอบด้านล่าง</li></ol>' +
+          (WPAPI.isDemo ? '<div class="wp-alert wp-alert-info mt-4 text-sm">โหมดเดโมไม่ได้ต่อ LINE จริง <button class="wp-btn wp-btn-outline wp-btn-sm ml-1" type="button" data-sim>จำลองการพิมพ์รหัสในกลุ่ม</button></div>' : ''),
+        footer: '<button class="wp-btn wp-btn-gold" type="button" data-check>พิมพ์ในกลุ่มแล้ว — ตรวจสอบ</button>'
+      });
+      m.body.querySelector('[data-copy]').addEventListener('click', function () { U.copy(p.command); });
+      var sim = m.body.querySelector('[data-sim]');
+      if (sim) {
+        sim.addEventListener('click', function () {
+          window.WPAT_DEMO.webhook([{
+            type: 'message', replyToken: 'demo-pair', source: { type: 'group', groupId: isAdmin ? 'กลุ่ม LINE แอดมิน (เดโม)' : 'กลุ่ม LINE โรงโม่ (เดโม)', userId: 'Udemo' },
+            message: { type: 'text', text: p.command }
+          }]);
+          U.toast('จำลองการพิมพ์รหัสในกลุ่มแล้ว — กด "ตรวจสอบ"', 'ok');
+        });
+      }
+      m.foot.querySelector('[data-check]').addEventListener('click', function () {
+        var b = this;
+        U.busy(b, api('admin.lineStatus', { fresh: true })).then(function (st) {
+          var g = isAdmin ? st.admin : st.quarries.filter(function (x) { return x.target === target; })[0];
+          renderLineCard(st);
+          if (g && g.linked) { m.close(); U.toast('ผูก' + label + 'สำเร็จ', 'ok'); }
+          else U.toast('ยังไม่พบการผูก — ตรวจว่าเชิญ LINE OA เข้ากลุ่มแล้ว และพิมพ์รหัสถูกต้อง', 'error');
+        }).catch(fail);
+      });
+    }).catch(fail);
+  }
+
   function changePassword() {
     var m = U.modal({
       title: 'เปลี่ยนรหัสผ่าน',
@@ -902,6 +1046,14 @@
       layout();
       var want = location.hash.replace('#', '');
       go(NAV.some(function (n) { return n[0] === want && (!n[3] || isSuper()); }) ? want : 'orders');
+      // ลิงก์จากข้อความแจ้งเตือน LINE (admin.html?order=<รหัสออเดอร์>) → เปิดออเดอร์นั้นทันที แล้วลบพารามิเตอร์ออกจาก URL
+      var linked = '';
+      try { linked = new URLSearchParams(location.search).get('order') || ''; } catch (e2) { /* ignore */ }
+      if (linked) {
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e3) { /* ignore */ }
+        if (S.view !== 'orders') go('orders');
+        openOrder(linked);
+      }
     }, function (e) { U.loading(false); if (e.code !== 'AUTH_REQUIRED') { fail(e); } showLogin(); });
   }
   window.addEventListener('wpat:auth-required', function () { if (me) { me = null; showLogin(); U.toast('Session หมดอายุ กรุณาเข้าสู่ระบบใหม่', 'error'); } });
