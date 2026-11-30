@@ -296,7 +296,9 @@
       '<div class="wp-card wp-card-pad"><div class="flex items-start gap-3"><div class="flex-1 min-w-0"><div class="wp-card-title mb-2">' + U.icon('user') + 'ลูกค้า</div>' +
       '<div class="font-display font-medium text-lg">' + esc(o.company_name || o.customer_name) + '</div>' + (o.company_name ? '<div>' + esc(o.customer_name) + '</div>' : '') +
       '<a class="underline num" href="tel:' + esc(o.phone) + '">' + esc(o.phone) + '</a><div class="mt-2">' + segBadge(o.badge) + '</div>' +
-      (o.tax_id ? '<div class="wp-muted text-sm mt-1">เลขผู้เสียภาษี ' + esc(o.tax_id) + ' ' + esc(o.tax_branch || '') + '</div>' : '') +
+      (o.tax_buyer_type === 'PERSON'
+        ? '<div class="wp-muted text-sm mt-1">ใบกำกับภาษี: บุคคลธรรมดา' + (o.tax_id ? ' • เลขประจำตัวประชาชน ' + esc(o.tax_id) : ' (ไม่ระบุเลขประจำตัวประชาชน)') + '</div>'
+        : (o.tax_id ? '<div class="wp-muted text-sm mt-1">เลขผู้เสียภาษี ' + esc(o.tax_id) + ' ' + esc(o.tax_branch || '') + '</div>' : '')) +
       (o.billing_address ? '<div class="wp-muted text-sm">' + esc(o.billing_address) + '</div>' : '') +
       (o.customer_note ? '<div class="wp-alert wp-alert-info mt-2">💬 ' + esc(o.customer_note) + '</div>' : '') + '</div>' +
       (o.member_id ? '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-c360="' + esc(o.member_id) + '">Customer 360°</button>' : '') + '</div></div>' +
@@ -446,7 +448,9 @@
         title: 'แก้ไขข้อมูลออเดอร์', size: 'lg',
         html: '<div class="grid sm:grid-cols-2 gap-x-3">' +
           field('ชื่อผู้สั่งซื้อ', inp('customer_name', o.customer_name)) + field('บริษัท / หน้างาน', inp('company_name', o.company_name)) +
-          field('เลขผู้เสียภาษี', inp('tax_id', o.tax_id, 'inputmode="numeric" maxlength="13"')) + field('สำนักงานใหญ่ / สาขา', inp('tax_branch', o.tax_branch)) +
+          field('ผู้ซื้อบนใบกำกับภาษี', sel('tax_buyer_type', [['', 'ไม่ระบุ'], ['COMPANY', 'นิติบุคคล / ผู้ประกอบการจด VAT'], ['PERSON', 'บุคคลธรรมดา']], o.tax_buyer_type || ''),
+            'นิติบุคคลและผู้ประกอบการจด VAT ต้องมีเลขผู้เสียภาษี + สาขา • บุคคลธรรมดาไม่บังคับเลขประจำตัวประชาชน', 'sm:col-span-2') +
+          field('เลขผู้เสียภาษี / เลขประจำตัวประชาชน', inp('tax_id', o.tax_id, 'inputmode="numeric" maxlength="13"')) + field('สำนักงานใหญ่ / สาขา', inp('tax_branch', o.tax_branch)) +
           field('ที่อยู่ออกใบกำกับภาษี', inp('billing_address', o.billing_address), '', 'sm:col-span-2') +
           field('วันที่นัดรับ', inp('scheduled_date', o.scheduled_date, 'type="date"')) + field('ช่วงเวลา', sel('scheduled_time_slot', slotOptions(o.scheduled_time_slot), o.scheduled_time_slot)) +
           field('ทะเบียนรถ', inp('truck_plate', o.truck_plate)) + field('ชื่อคนขับ', inp('driver_name', o.driver_name)) +

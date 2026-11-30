@@ -611,9 +611,11 @@ SCHEMA['Orders'] = {
     'driver_phone', 'scheduled_date', 'scheduled_time_slot', 'subtotal', 'delivery_fee', 'discount',
     'total_amount', 'payment_status', 'order_status', 'last_trigger_event', 'admin_notes',
     'is_deleted', 'created_at', 'updated_at', 'customer_note', 'billing_address', 'vat_amount',
-    'tax_branch', 'price_tier'],
+    'tax_branch', 'price_tier',
+    'tax_buyer_type'],   // ผู้ซื้อบนใบกำกับภาษี: COMPANY = นิติบุคคล/ผู้ประกอบการจด VAT, PERSON = บุคคลธรรมดา, ว่าง = ไม่ได้ขอระบุ
   num: ['previous_order_count', 'subtotal', 'delivery_fee', 'discount', 'total_amount', 'vat_amount', 'price_tier'],
   enums: {
+    tax_buyer_type: ['COMPANY', 'PERSON'],
     is_repeat_customer: BOOL_,
     delivery_type: ['SELF_PICKUP', 'STORE_DELIVERY'],
     payment_status: ['UNPAID', 'AWAITING_PAYMENT', 'SLIP_UPLOADED', 'REJECTED', 'PAID', 'CANCELLED'],
@@ -819,6 +821,15 @@ function escHtml_(s) {
 }
 
 /** เบอร์โทรแบบ Normalized: เหลือเฉพาะตัวเลข, +66/66 → 0, เติม 0 ถ้าหาย */
+/** ตรวจหลักตรวจสอบ (หลักที่ 13) ของเลขประจำตัวประชาชน / เลขประจำตัวผู้เสียภาษี 13 หลัก */
+function validThaiId_(id) {
+  var d = String(id === null || id === undefined ? '' : id).replace(/\D/g, '');
+  if (d.length !== 13) return false;
+  var sum = 0;
+  for (var i = 0; i < 12; i++) sum += Number(d.charAt(i)) * (13 - i);
+  return (11 - (sum % 11)) % 10 === Number(d.charAt(12));
+}
+
 function normalizePhone_(p) {
   var d = String(p === null || p === undefined ? '' : p).replace(/\D/g, '');
   if (!d) return '';
@@ -1843,6 +1854,16 @@ function apiAdminUpdateOrder_(p, s) {
   if (f.company_name !== undefined) set('company_name', str_(f.company_name, 160));
   if (f.tax_id !== undefined) set('tax_id', str_(f.tax_id, 20).replace(/\D/g, ''));
   if (f.tax_branch !== undefined) set('tax_branch', str_(f.tax_branch, 60));
+  if (f.tax_buyer_type !== undefined) {
+    var curType = order.tax_buyer_type || '';
+    var newType = f.tax_buyer_type === 'PERSON' ? 'PERSON' : (f.tax_buyer_type === 'COMPANY' ? 'COMPANY' : '');
+    if (curType !== newType) { patch.tax_buyer_type = newType; changed.push('tax_buyer_type'); }
+  }
+  var effType = patch.tax_buyer_type !== undefined ? patch.tax_buyer_type : (order.tax_buyer_type || '');
+  var effTax = patch.tax_id !== undefined ? patch.tax_id : String(order.tax_id || '');
+  if (effTax && effTax.length !== 13) fail_('BAD_INPUT', 'เลขประจำตัวผู้เสียภาษี / เลขประจำตัวประชาชน ต้องมี 13 หลัก');
+  if (effType === 'PERSON' && effTax && !validThaiId_(effTax)) fail_('BAD_INPUT', 'เลขประจำตัวประชาชนไม่ถูกต้อง กรุณาตรวจสอบ');
+  if (effType === 'PERSON' && patch.tax_buyer_type !== undefined && order.tax_branch) { patch.tax_branch = ''; if (changed.indexOf('tax_branch') < 0) changed.push('tax_branch'); }
   if (f.billing_address !== undefined) set('billing_address', str_(f.billing_address, 400));
   if (f.truck_plate !== undefined && str_(f.truck_plate, 30)) set('truck_plate', str_(f.truck_plate, 30));
   if (f.driver_name !== undefined) set('driver_name', str_(f.driver_name, 80));
@@ -1863,7 +1884,7 @@ function apiAdminUpdateOrder_(p, s) {
   });
   var fresh = Db.findOne(SHEET.ORDERS, 'order_id', order.order_id);
   TriggerEngine.log(fresh, 'ON_ADMIN_EDIT', 'แก้ไข: ' + changed.join(', '), false, { role: s.role, id: s.user_id });
-  var docFields = ['truck_plate', 'driver_name', 'scheduled_date', 'scheduled_time_slot', 'customer_name', 'company_name', 'tax_id', 'tax_branch', 'billing_address'];
+  var docFields = ['truck_plate', 'driver_name', 'scheduled_date', 'scheduled_time_slot', 'customer_name', 'company_name', 'tax_id', 'tax_branch', 'tax_buyer_type', 'billing_address'];
   var issued = [STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING].indexOf(fresh.order_status) >= 0;
   return {
     order: OrderSvc.viewAdminFull(fresh),
@@ -2199,7 +2220,8 @@ function apiRecallCustomer_(p) {
 
   orders.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
   var latest = orders[0];
-  var withTax = orders.filter(function (o) { return o.tax_id; })[0] || {};
+  // เลขประจำตัวประชาชนของบุคคลธรรมดาไม่ถูกส่งคืนทางนี้เด็ดขาด (ยืนยันด้วยเบอร์โทร+ทะเบียนรถเท่านั้น ไม่พอสำหรับข้อมูลระดับนี้)
+  var withTax = orders.filter(function (o) { return o.tax_id && o.tax_buyer_type !== 'PERSON'; })[0] || {};
   var withCompany = orders.filter(function (o) { return o.company_name; })[0] || {};
   // ลูกค้าหนึ่งรายอาจใช้รถหลายคัน และออกใบกำกับภาษีหลายบริษัท → คืนทุกรายการที่เคยใช้ (ใหม่สุดก่อน) ให้หน้าเว็บนำไปให้เลือก
   var trucks = [], seen = {};
@@ -2211,11 +2233,16 @@ function apiRecallCustomer_(p) {
   });
   var companies = [], seenCo = {};
   orders.forEach(function (o) {
-    var tax = String(o.tax_id || '').replace(/\D/g, '');
-    var k = tax || String(o.company_name || '').replace(/\s/g, '').toLowerCase();
-    if (!k || seenCo[k] || companies.length >= 5) return;
+    var person = o.tax_buyer_type === 'PERSON';
+    var tax = person ? '' : String(o.tax_id || '').replace(/\D/g, '');
+    var name = person ? (o.company_name || o.customer_name || '') : (o.company_name || '');
+    var k = person ? 'p:' + String(name).replace(/\s/g, '').toLowerCase() : (tax || String(name).replace(/\s/g, '').toLowerCase());
+    if ((!person && !tax && !name) || k === 'p:' || seenCo[k] || companies.length >= 5) return;
     seenCo[k] = 1;
-    companies.push({ company_name: o.company_name || '', tax_id: tax, tax_branch: o.tax_branch || '', billing_address: o.billing_address || '' });
+    companies.push({
+      type: person ? 'PERSON' : 'COMPANY', company_name: name, tax_id: tax,
+      tax_branch: person ? '' : (o.tax_branch || ''), billing_address: o.billing_address || ''
+    });
   });
   return {
     profile: {
@@ -2225,7 +2252,10 @@ function apiRecallCustomer_(p) {
     },
     // บริษัท/รถที่ใช้กับออเดอร์ล่าสุด — หน้าเว็บใช้เป็นค่าที่เดาให้ก่อน
     latest: {
-      company_tax_id: String(latest.tax_id || '').replace(/\D/g, ''), company_name: latest.company_name || '', truck_plate: latest.truck_plate || ''
+      buyer_type: latest.tax_buyer_type === 'PERSON' ? 'PERSON' : ((latest.tax_id || latest.company_name) ? 'COMPANY' : ''),
+      company_tax_id: latest.tax_buyer_type === 'PERSON' ? '' : String(latest.tax_id || '').replace(/\D/g, ''),
+      company_name: latest.tax_buyer_type === 'PERSON' ? (latest.company_name || latest.customer_name || '') : (latest.company_name || ''),
+      truck_plate: latest.truck_plate || ''
     },
     companies: companies,
     trucks: trucks,
@@ -2808,7 +2838,9 @@ var Crm = {
     if (!member) {
       member = Db.insert(SHEET.MEMBERS, {
         member_id: newId_('MEM'), customer_key: phone, line_user_id: order.notify_line_user_id || '',
-        full_name: order.customer_name, company_name: order.company_name, tax_id: order.tax_id,
+        // ใบกำกับในนามบุคคลธรรมดา: ไม่คัดลอกเลขประจำตัวประชาชน/ชื่อบนใบกำกับไปเก็บซ้ำในระเบียนลูกค้า (อยู่ที่ออเดอร์เท่านั้น)
+        full_name: order.customer_name, company_name: order.tax_buyer_type === 'PERSON' ? '' : order.company_name,
+        tax_id: order.tax_buyer_type === 'PERSON' ? '' : order.tax_id,
         phone: phone, password_hash: '', billing_address: order.billing_address || '',
         default_delivery_address: order.delivery_address || '',
         saved_trucks_json: this.mergeTruck('[]', truck),
@@ -2819,8 +2851,10 @@ var Crm = {
     } else {
       var mPatch = { saved_trucks_json: this.mergeTruck(member.saved_trucks_json, truck), updated_at: nowStr_() };
       if (!member.line_user_id && order.notify_line_user_id) mPatch.line_user_id = order.notify_line_user_id;
-      if (!member.company_name && order.company_name) mPatch.company_name = order.company_name;
-      if (!member.tax_id && order.tax_id) mPatch.tax_id = order.tax_id;
+      if (order.tax_buyer_type !== 'PERSON') {
+        if (!member.company_name && order.company_name) mPatch.company_name = order.company_name;
+        if (!member.tax_id && order.tax_id) mPatch.tax_id = order.tax_id;
+      }
       if (!member.phone && phone) mPatch.phone = phone;
       Db.update(SHEET.MEMBERS, 'member_id', member.member_id, mPatch);
     }
@@ -3259,8 +3293,11 @@ var Docs = {
       }
       d.ITEM_ROWS = rows.join('');
       d.CUSTOMER_ADDRESS = order.billing_address || (member ? member.billing_address : '') || '';
+      // บุคคลธรรมดา: เลข 13 หลักคือเลขประจำตัวประชาชน และไม่มีสำนักงานใหญ่/สาขา
+      var personBuyer = order.tax_buyer_type === 'PERSON';
       d.CUSTOMER_TAX_ID = order.tax_id || '';
-      d.CUSTOMER_BRANCH = order.tax_id ? (order.tax_branch || 'สำนักงานใหญ่') : '';
+      d.CUSTOMER_TAX_LABEL = personBuyer ? 'เลขประจำตัวประชาชน' : 'เลขประจำตัวผู้เสียภาษี';
+      d.CUSTOMER_BRANCH = (!personBuyer && order.tax_id) ? (order.tax_branch || 'สำนักงานใหญ่') : '';
       d.CUSTOMER_PHONE = order.phone;
       d.SUBTOTAL = money_(totals.net_amount);
       d.VAT_RATE = String(totals.vat_rate);
@@ -3428,7 +3465,7 @@ function builtinTemplate_(docType) {
   var body;
   if (def.financial) {
     body = '<table><tr><td class="k">ที่อยู่</td><td>{{CUSTOMER_ADDRESS}}</td></tr>' +
-      '<tr><td class="k">เลขประจำตัวผู้เสียภาษี</td><td>{{CUSTOMER_TAX_ID}} {{CUSTOMER_BRANCH}}</td></tr></table><br>' +
+      '<tr><td class="k">{{CUSTOMER_TAX_LABEL}}</td><td>{{CUSTOMER_TAX_ID}} {{CUSTOMER_BRANCH}}</td></tr></table><br>' +
       '<table class="b"><tr><th>ลำดับ</th><th>รายการ</th><th>จำนวน</th><th>ราคา/หน่วย</th><th>จำนวนเงิน</th></tr>{{{ITEM_ROWS}}}' +
       '<tr><td colspan="3" rowspan="3">ตัวอักษร ({{TOTAL_TEXT}})</td><td class="r">รวมเงิน</td><td class="r">{{SUBTOTAL}}</td></tr>' +
       '<tr><td class="r">ภาษีมูลค่าเพิ่ม {{VAT_RATE}}%</td><td class="r">{{VAT_AMOUNT}}</td></tr>' +
@@ -4639,8 +4676,16 @@ var OrderSvc = {
       try { lineId = Auth.verifyLineIdToken(p.line_id_token).sub; } catch (e) { lineId = ''; }
     }
 
+    /* ผู้ซื้อบนใบกำกับภาษี (มาตรา 86/4 และประกาศอธิบดีฯ ภาษีมูลค่าเพิ่ม ฉบับที่ 199)
+     *   COMPANY = นิติบุคคล หรือผู้ประกอบการจดทะเบียน VAT → ต้องมีเลขประจำตัวผู้เสียภาษี 13 หลัก + สำนักงานใหญ่/สาขา
+     *   PERSON  = บุคคลธรรมดาที่ไม่ได้จด VAT → ต้องมีชื่อและที่อยู่ ส่วนเลขประจำตัวประชาชนไม่บังคับ (ถ้ากรอกมาต้องถูกต้อง)
+     * หน้าเว็บรุ่นเก่าไม่ส่งประเภทมา: มีเลขผู้เสียภาษี = COMPANY */
     var taxId = str_(p.tax_id, 20).replace(/\D/g, '');
-    if (taxId && taxId.length !== 13) fail_('BAD_INPUT', 'เลขประจำตัวผู้เสียภาษีต้องมี 13 หลัก');
+    var buyerType = p.tax_buyer_type === 'PERSON' ? 'PERSON' : ((p.tax_buyer_type === 'COMPANY' || taxId) ? 'COMPANY' : '');
+    var billingAddress = str_(p.billing_address, 400);
+    if (buyerType === 'COMPANY' && taxId.length !== 13) fail_('BAD_INPUT', 'เลขประจำตัวผู้เสียภาษีต้องมี 13 หลัก');
+    if (buyerType === 'PERSON' && taxId && !validThaiId_(taxId)) fail_('BAD_INPUT', 'เลขประจำตัวประชาชนไม่ถูกต้อง กรุณาตรวจสอบ หรือเว้นว่างไว้ได้');
+    if (p.tax_buyer_type && buyerType && !billingAddress) fail_('BAD_INPUT', 'กรุณากรอกที่อยู่สำหรับออกใบกำกับภาษี');
     var totals = calcTotals_(subtotal, deliveryFee, 0);
 
     var order = withLock_(function () {
@@ -4660,9 +4705,9 @@ var OrderSvc = {
         delivery_fee: deliveryFee, discount: 0, total_amount: totals.total_amount,
         payment_status: 'UNPAID', order_status: STATUS.DRAFT, last_trigger_event: '', admin_notes: '',
         is_deleted: 'FALSE', created_at: nowStr_(), updated_at: nowStr_(),
-        customer_note: str_(p.customer_note, 500), billing_address: str_(p.billing_address, 400),
-        vat_amount: totals.vat_amount, tax_branch: taxId ? (str_(p.tax_branch, 60) || 'สำนักงานใหญ่') : '',
-        price_tier: tier
+        customer_note: str_(p.customer_note, 500), billing_address: billingAddress,
+        vat_amount: totals.vat_amount, tax_branch: buyerType === 'COMPANY' ? (str_(p.tax_branch, 60) || 'สำนักงานใหญ่') : '',
+        price_tier: tier, tax_buyer_type: buyerType
       });
       lines.forEach(function (ln) {
         ln.item_id = newId_('ITM');
@@ -5093,6 +5138,7 @@ var OrderSvc = {
     v.driver_pass_url = order.driver_pass_key ? Urls.pickup(order.tracking_code, order.driver_pass_key) : '';
     v.billing_address = order.billing_address;
     v.tax_branch = order.tax_branch;
+    v.tax_buyer_type = order.tax_buyer_type || (order.tax_id ? 'COMPANY' : '');
     v.price_tier = num_(order.price_tier) || 1;
     v.delivery_lat_lng = order.delivery_lat_lng;
     v.items = (maps.itemsBy[order.order_id] || []).map(function (it) {
@@ -6462,6 +6508,7 @@ Urls.driveImage = function (id) {
   return c && c.indexOf('data:image/') === 0 ? c : '';
 };
 
+var DEMO_SCHEMA_VERSION = '3';   // เพิ่มเลขเมื่อ SCHEMA หรือ seedSettings_ มีรายการใหม่
 function resetCaches_() { Db._ss = null; Db.reset(); Secrets._cache = null; Api._routes = null; }
 
 root.WPAT_DEMO = {
@@ -6469,12 +6516,22 @@ root.WPAT_DEMO = {
   ensureSeeded: function () {
     var loaded = __S._demo.load();
     resetCaches_();
-    if (!loaded || PropertiesService.getScriptProperties().getProperty('DEMO_SEEDED') !== '2') this.reset();
+    if (!loaded || PropertiesService.getScriptProperties().getProperty('DEMO_SEEDED') !== '2') { this.reset(); return; }
+    // โครงสร้างชีต/ค่าตั้งต้นเพิ่มขึ้นจากรุ่นที่ผู้ใช้มีอยู่ → เติมคอลัมน์และค่าตั้งต้นที่ขาด โดยไม่ล้างข้อมูลเดโมเดิม
+    var props = PropertiesService.getScriptProperties();
+    if (props.getProperty('DEMO_SCHEMA') !== DEMO_SCHEMA_VERSION) {
+      setupDatabase();
+      seedSettings_();
+      props.setProperty('DEMO_SCHEMA', DEMO_SCHEMA_VERSION);
+      resetCaches_();
+      __S._demo.save();
+    }
   },
   reset: function () {
     __S._demo.wipe();
     resetCaches_();
     demoSeed_(root);
+    PropertiesService.getScriptProperties().setProperty('DEMO_SCHEMA', DEMO_SCHEMA_VERSION);
     resetCaches_();
     __S._demo.state().lineUsage = 0;   // ข้อความที่เกิดระหว่างสร้างข้อมูลตัวอย่างไม่นับเป็นโควตาของเดือนนี้
     __S._demo.save();
