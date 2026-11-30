@@ -17,6 +17,9 @@
   /* แถบเมนูล่างใช้เฉพาะจอมือถือ — จอกว้างใช้เมนูบนแถบบนแทน (เหมือนหน้าหลัก) */
   @media (min-width: 768px) { nav.wp-tabbar.tk-tabbar { display: none; } body.wp-has-tabbar { padding-bottom: 0; } }
   .tk-nav-on { background: rgba(255, 255, 255, .16); }
+  /* เลขเที่ยวรถ */
+  .tk-trip-no { flex: none; width: 2rem; height: 2rem; border-radius: 999px; background: #0B234A; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: .9rem; }
+  .tk-trip-no.done { background: #15803D; }
 </style>
 </head>
 <body class="wp-has-tabbar">
@@ -101,9 +104,11 @@
       return '<div class="wp-alert wp-alert-info"><b>ได้รับคำสั่งซื้อแล้ว</b><div>แอดมินกำลังตรวจสอบคิวและยืนยันยอดชำระ ระบบจะอัปเดตหน้านี้ให้อัตโนมัติ' +
         (o.line_linked ? ' และแจ้งเตือนทาง LINE' : '') + '</div></div>';
     }
-    if (o.payment.can_upload_slip) {
+    // โอนก่อนเข้ารับหิน: กล่องชำระเงินอยู่บนสุด (ออเดอร์ที่ปล่อยคิวแล้ว การชำระเงินอยู่ในกล่อง "การชำระเงิน" ด้านล่าง)
+    if (o.payment.can_upload_slip && (st === 'CONFIRMED' || st === 'SLIP_UPLOADED')) {
       var b = o.payment.bank || {};
       var waiting = st === 'SLIP_UPLOADED';
+      var owed = o.money && o.money.outstanding > 0 ? o.money.outstanding : o.total_amount;
       var rejected = o.payment.last_slip_status === 'REJECTED' && !waiting;
       return '<section id="slip" class="wp-card overflow-hidden" style="border-color:#EAB338">' +
         '<div class="px-4 py-3" style="background:#FDF6E3;border-bottom:1px solid #F3D98B"><div class="wp-card-title">' + U.icon('money') + (waiting ? 'แนบสลิปแล้ว — รอแอดมินตรวจสอบ' : 'ชำระเงินและแนบสลิป') + '</div></div>' +
@@ -111,7 +116,9 @@
         (rejected ? '<div class="wp-alert wp-alert-danger mb-3"><b>สลิปก่อนหน้าไม่ผ่านการตรวจสอบ</b><div>' + esc(o.payment.reject_reason || 'กรุณาแนบสลิปใหม่') + '</div></div>' : '') +
         (waiting ? '<div class="wp-alert wp-alert-ok mb-3">ได้รับสลิปของคุณแล้ว เมื่อแอดมินยืนยันรับเงิน ระบบจะออกใบเสร็จและใบสั่งของให้ทันที</div>' : '') +
         '<div class="grid sm:grid-cols-2 gap-4">' +
-        '<div><div class="wp-muted text-sm">ยอดที่ต้องชำระ</div><div class="font-display font-semibold text-navy num" style="font-size:2rem;line-height:1.1">' + U.money(o.total_amount) + ' <span class="text-base font-normal">บาท</span></div>' +
+        '<div><div class="wp-muted text-sm">ยอดที่ต้องชำระ</div><div class="font-display font-semibold text-navy num" style="font-size:2rem;line-height:1.1">' + U.money(owed) + ' <span class="text-base font-normal">บาท</span></div>' +
+        (o.money && o.money.paid > 0 ? '<div class="text-sm text-green-700">ชำระแล้ว ' + U.money(o.money.paid) + ' บาท (จากยอด ' + U.money(o.total_amount) + ' บาท)</div>' : '') +
+        (o.money && o.money.by_actual ? '<div class="wp-muted text-xs mt-1">ยอดตามจำนวนที่สั่ง — ถ้าน้ำหนักที่ชั่งได้จริงต่างจากนี้ ระบบจะคิดส่วนต่างให้หลังรับหิน</div>' : '') +
         '<dl class="wp-kv mt-3">' +
         (b.bank_name ? '<dt>ธนาคาร</dt><dd>' + esc(b.bank_name) + '</dd>' : '') +
         (b.account_no ? '<dt>เลขที่บัญชี</dt><dd><span class="num text-lg">' + esc(b.account_no) + '</span> <button class="wp-btn wp-btn-ghost wp-btn-sm" data-copy="' + esc(b.account_no) + '" type="button">' + U.icon('copy') + 'คัดลอก</button></dd>' : '') +
@@ -128,11 +135,17 @@
     if (st === 'PAID_RECEIPT') {
       return '<div class="wp-alert wp-alert-ok"><b>ได้รับชำระเงินแล้ว</b><div>ระบบกำลังออกใบเสร็จรับเงินและใบสั่งของ กรุณารอสักครู่...</div></div>';
     }
-    if (st === 'PICKUP_ISSUED' && o.driver_link) {
+    var multi = multiTrip(o);
+    var tripsLeft = multi ? o.trips.length - o.trips_done : 0;
+    // ออเดอร์หลายเที่ยว: ระหว่างทยอยรับ ลูกค้ายังต้องใช้ลิงก์บัตรคิวส่งให้รถคันที่เหลือ
+    if ((st === 'PICKUP_ISSUED' || (st === 'AT_QUARRY_LOADING' && tripsLeft > 0)) && o.driver_link) {
       return '<section class="wp-card overflow-hidden"><div class="px-4 py-3 text-white" style="background:linear-gradient(135deg,#071833,#0B234A)">' +
-        '<div class="font-display font-semibold text-lg flex items-center gap-2">' + U.icon('truck') + 'พร้อมเข้ารับหินแล้ว</div>' +
-        '<div class="text-slate-300 text-sm">นัดรับ ' + esc(schedule) + '</div></div>' +
-        '<div class="wp-card-pad"><p class="mb-3">ส่ง <b>ลิงก์บัตรคิวรับหิน</b> ให้คนขับรถทาง LINE — คนขับเปิดได้ทันทีไม่ต้องล็อกอิน มี QR ยื่นหน้าโรงโม่และแผนที่นำทาง <span class="wp-muted">(คนขับจะไม่เห็นราคาและข้อมูลการเงิน)</span></p>' +
+        '<div class="font-display font-semibold text-lg flex items-center gap-2">' + U.icon('truck') +
+        (st === 'PICKUP_ISSUED' ? 'พร้อมเข้ารับหินแล้ว' : 'กำลังทยอยรับหิน — เสร็จแล้ว ' + o.trips_done + '/' + o.trips.length + ' เที่ยว') + '</div>' +
+        '<div class="text-slate-300 text-sm">นัดรับ ' + esc(schedule) + (multi ? ' • ' + o.trips.length + ' เที่ยว' : '') + '</div></div>' +
+        '<div class="wp-card-pad"><p class="mb-3">ส่ง <b>ลิงก์บัตรคิวรับหิน</b> ให้คนขับรถทาง LINE — คนขับเปิดได้ทันทีไม่ต้องล็อกอิน มี QR ยื่นหน้าโรงโม่และแผนที่นำทาง <span class="wp-muted">(คนขับจะไม่เห็นราคาและข้อมูลการเงิน)</span>' +
+        (multi ? '<br><b>ลิงก์เดียวใช้ได้กับรถทุกคัน</b> — คนขับแต่ละคันเปิดแล้วเลือกเที่ยวของตัวเอง หรือกด “ส่งลิงก์ให้คันนี้” ที่รายการเที่ยวรถด้านล่าง' : '') + '</p>' +
+        payHint(o) +
         '<div class="grid sm:grid-cols-3 gap-2">' +
         '<button class="wp-btn wp-btn-line wp-btn-lg sm:col-span-2" id="share-driver" type="button">' + U.icon('share') + 'แชร์ลิงก์รับหินให้คนขับรถ</button>' +
         '<button class="wp-btn wp-btn-outline" data-copy="' + esc(o.driver_link.url) + '" type="button">' + U.icon('copy') + 'คัดลอกลิงก์</button></div>' +
@@ -142,11 +155,19 @@
       return '<div class="wp-alert wp-alert-ok"><b>ชำระเงินเรียบร้อย</b><div>ร้านกำลังจัดเตรียมการจัดส่งตามนัด ' + esc(schedule) + '</div></div>';
     }
     if (st === 'AT_QUARRY_LOADING') {
-      return '<div class="wp-alert wp-alert-warn"><b>รถเข้าโรงโม่แล้ว — กำลังตักหิน</b>' +
+      return '<div class="wp-alert wp-alert-warn"><b>' + (multi ? 'กำลังทยอยรับหิน — เสร็จแล้ว ' + o.trips_done + '/' + o.trips.length + ' เที่ยว' : 'รถเข้าโรงโม่แล้ว — กำลังตักหิน') + '</b>' +
         (o.pickup && o.pickup.arrived_at ? '<div>เวลาเข้า ' + esc(U.thaiDate(o.pickup.arrived_at, true)) + '</div>' : '') + '</div>';
     }
     if (st === 'OUT_FOR_DELIVERY') {
       return '<div class="wp-alert wp-alert-info"><b>รถกำลังออกเดินทางไปส่งหน้างาน</b><div>' + esc(o.delivery_address || '') + '</div></div>';
+    }
+    if (st === 'COMPLETED' && multi) {
+      return '<section class="wp-card wp-card-pad" style="border-color:#BBF7D0;background:#F0FDF4">' +
+        '<div class="font-display font-semibold text-lg text-green-800 flex items-center gap-2">' + U.icon('check') + 'รับหินครบทุกเที่ยวแล้ว</div>' +
+        '<div class="mt-2">รับแล้ว <b class="num">' + o.trips_done + '</b> เที่ยว' +
+        (hasVal(o.net_total) ? ' • น้ำหนักสุทธิรวม <b class="num text-lg">' + U.qty(o.net_total) + '</b> ตัน' : '') + '</div>' +
+        '<div class="wp-muted text-sm">น้ำหนัก รูปใบชั่ง และใบส่งสินค้าของแต่ละเที่ยวอยู่ที่รายการเที่ยวรถด้านล่าง</div>' +
+        '<div class="mt-3 text-green-900">ขอบคุณที่ใช้บริการ W PAT ครับ 🙏</div></section>';
     }
     if (st === 'COMPLETED') {
       var p = o.pickup || {};
@@ -154,6 +175,7 @@
         '<div class="font-display font-semibold text-lg text-green-800 flex items-center gap-2">' + U.icon('check') + (o.delivery_type === 'STORE_DELIVERY' ? 'จัดส่งถึงหน้างานเรียบร้อย' : 'รับหินเสร็จสิ้น') + '</div>' +
         '<div class="grid sm:grid-cols-2 gap-4 mt-3"><dl class="wp-kv">' +
         (p.weighbridge_weight !== '' && p.weighbridge_weight !== undefined ? '<dt>น้ำหนักสุทธิ</dt><dd class="text-lg num">' + U.qty(p.weighbridge_weight) + ' ตัน</dd>' : '') +
+        (o.money && o.money.charged > 0 ? '<dt>ค่าหินตามน้ำหนักจริง</dt><dd class="num">' + U.money(o.money.charged) + ' บาท</dd>' : '') +
         (p.weight_in !== '' && p.weight_in !== undefined ? '<dt>น้ำหนักเข้า / ออก</dt><dd class="num">' + U.qty(p.weight_in) + ' / ' + U.qty(p.weight_out) + ' ตัน</dd>' : '') +
         (p.arrived_at ? '<dt>เวลาเข้า</dt><dd>' + esc(U.thaiDate(p.arrived_at, true)) + '</dd>' : '') +
         (p.released_at ? '<dt>เวลาออก</dt><dd>' + esc(U.thaiDate(p.released_at, true)) + '</dd>' : '') +
@@ -165,6 +187,99 @@
         '</div></div><div class="mt-3 text-green-900">ขอบคุณที่ใช้บริการ W PAT ครับ 🙏</div></section>';
     }
     return '';
+  }
+
+  /* ---------------- การชำระเงิน: เงื่อนไข + ยอดตามน้ำหนักจริง + รับแล้ว/ค้างชำระ ---------------- */
+  function released(o) { return ['PICKUP_ISSUED', 'AT_QUARRY_LOADING', 'OUT_FOR_DELIVERY', 'COMPLETED'].indexOf(o.order_status) >= 0; }
+  /** บอกลูกค้าว่าออเดอร์ที่พร้อมรับหินนี้ต้องจ่ายเงินอย่างไร */
+  function payHint(o) {
+    var m = o.money;
+    if (!m) return '';
+    if (m.terms === 'ACCOUNT') return '<div class="wp-alert wp-alert-info mb-3">💳 ค่าหินตัดจากเงินฝาก/เครดิตของคุณตามน้ำหนักที่ชั่งได้จริง — คนขับไม่ต้องจ่ายเงินที่โรงโม่</div>';
+    if (m.outstanding > 0) {
+      return '<div class="wp-alert wp-alert-warn mb-3"><b>💵 ชำระเงินที่โรงโม่เมื่อรับหิน</b> (เงินสดหรือโอน) — ' +
+        (m.paid > 0 ? 'ชำระแล้ว ' + U.money(m.paid) + ' บาท เหลือ' : '') + 'ประมาณ <b class="num">' + U.money(m.outstanding) + '</b> บาท' +
+        (m.by_actual ? ' ยอดจริงคิดตามน้ำหนักที่ชั่งได้' : '') + '<div class="text-sm mt-1">กรุณาแจ้งคนขับให้เตรียมเงิน หรือโอนล่วงหน้าได้ที่กล่อง “การชำระเงิน” ด้านล่าง</div></div>';
+    }
+    return '';
+  }
+  function moneyCard(o) {
+    var m = o.money;
+    if (!m || o.cancelled || o.order_status === 'SUBMITTED') return '';
+    var rel = released(o);
+    if (!rel && !(m.paid > 0)) return '';   // โอนก่อนรับหินและยังไม่ได้จ่าย: ข้อมูลอยู่ในกล่องชำระเงินด้านบนแล้ว
+    function row(label, value, cls) {
+      return '<div class="flex justify-between gap-3 ' + (cls || '') + '"><dt class="wp-muted">' + label + '</dt><dd class="num">' + value + '</dd></div>';
+    }
+    var acct = m.terms === 'ACCOUNT';
+    var state;
+    if (acct) state = '<div class="wp-alert wp-alert-info mt-3">💳 ตัดจากเงินฝาก/เครดิต — ไม่ต้องชำระเงินที่โรงโม่</div>';
+    else if (m.due_now > 0) state = '<div class="wp-alert wp-alert-danger mt-3"><b>ค้างชำระ ' + U.money(m.due_now) + ' บาท</b> (รับหินแล้ว) — ชำระที่โรงโม่ หรือโอนแล้วแนบสลิปด้านล่าง</div>';
+    else if (m.outstanding > 0) state = '<div class="wp-alert wp-alert-warn mt-3"><b>ยังต้องชำระประมาณ ' + U.money(m.outstanding) + ' บาท</b> — จ่ายที่โรงโม่เมื่อรับหิน หรือโอนล่วงหน้าได้</div>';
+    else if (m.overpaid > 0) state = '<div class="wp-alert wp-alert-info mt-3"><b>ชำระเกิน ' + U.money(m.overpaid) + ' บาท</b> (น้ำหนักจริงน้อยกว่าที่จ่ายไว้) — ร้านจะติดต่อเพื่อคืนเงินหรือยกยอดไปครั้งหน้า</div>';
+    else state = '<div class="wp-alert wp-alert-ok mt-3">✅ ชำระครบแล้ว</div>';
+    var b = o.payment.bank || {};
+    var slip = '';
+    if (rel && o.payment.can_upload_slip) {
+      slip = '<div class="mt-4 pt-4 border-t" id="slip"><div class="font-display font-medium text-navy mb-2">โอนเงินแล้วแนบสลิป</div>' +
+        (m.pending > 0 ? '<div class="wp-alert wp-alert-ok mb-3">ได้รับสลิป ' + U.money(m.pending) + ' บาท แล้ว — รอแอดมินตรวจสอบ</div>' : '') +
+        (o.payment.last_slip_status === 'REJECTED' && !(m.pending > 0) ? '<div class="wp-alert wp-alert-danger mb-3"><b>สลิปก่อนหน้าไม่ผ่านการตรวจสอบ</b><div>' + esc(o.payment.reject_reason || 'กรุณาแนบสลิปใหม่') + '</div></div>' : '') +
+        '<div class="grid sm:grid-cols-2 gap-4"><dl class="wp-kv text-sm">' +
+        (b.bank_name ? '<dt>ธนาคาร</dt><dd>' + esc(b.bank_name) + '</dd>' : '') +
+        (b.account_no ? '<dt>เลขที่บัญชี</dt><dd><span class="num text-lg">' + esc(b.account_no) + '</span> <button class="wp-btn wp-btn-ghost wp-btn-sm" data-copy="' + esc(b.account_no) + '" type="button">' + U.icon('copy') + 'คัดลอก</button></dd>' : '') +
+        (b.account_name ? '<dt>ชื่อบัญชี</dt><dd>' + esc(b.account_name) + '</dd>' : '') +
+        (b.promptpay_id ? '<dt>พร้อมเพย์</dt><dd class="num">' + esc(b.promptpay_id) + '</dd>' : '') + '</dl>' +
+        '<div><label class="block rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 hover:border-navy cursor-pointer text-center p-4" id="slip-drop">' +
+        '<input type="file" accept="image/*" id="slip-file" class="hidden">' +
+        '<div id="slip-preview" class="wp-muted">' + U.icon('upload') + '<div class="mt-1">แตะเพื่อเลือกรูปสลิป</div><div class="text-xs">รองรับ JPG / PNG</div></div></label>' +
+        '<button id="slip-send" class="wp-btn wp-btn-gold wp-btn-block mt-3" type="button" disabled>' + U.icon('upload') + 'ส่งสลิป</button></div></div></div>';
+    }
+    return '<section class="wp-card wp-card-pad" id="money"><div class="flex flex-wrap items-center gap-2 mb-3"><div class="wp-card-title">' + U.icon('money') + 'การชำระเงิน</div>' +
+      '<span class="wp-badge wp-badge-navy">' + esc(m.terms_label) + '</span></div>' +
+      '<dl class="text-sm space-y-1 max-w-sm">' +
+      row('ยอดตามจำนวนที่สั่ง', U.money(m.ordered_total)) +
+      (m.charged > 0 ? row('ค่าหินตามน้ำหนักจริง' + (m.all_done ? '' : ' (เที่ยวที่รับแล้ว)'), U.money(m.charged), 'font-semibold') : '') +
+      (acct ? '' : row('ชำระแล้ว', U.money(m.paid))) +
+      (m.pending > 0 ? row('สลิปรอตรวจสอบ', U.money(m.pending)) : '') + '</dl>' +
+      (m.by_actual && !m.all_done ? '<div class="wp-muted text-xs mt-2">ค่าหินคิดตามน้ำหนักสุทธิที่ชั่งได้จริงของแต่ละเที่ยว จึงอาจมากหรือน้อยกว่ายอดที่สั่งเล็กน้อย</div>' : '') +
+      state + slip + '</section>';
+  }
+
+  /* ---------------- เที่ยวรถ (ออเดอร์เดียวหลายคัน/หลายเที่ยว) ---------------- */
+  var TRIP_CLS = { PLANNED: 'slate', SCHEDULED: 'navy', DRIVER_EN_ROUTE: 'blue', AT_QUARRY: 'amber', LOADING: 'gold', COMPLETED: 'green', OUT_FOR_DELIVERY: 'blue' };
+  function hasVal(v) { return v !== '' && v !== null && v !== undefined; }
+  function multiTrip(o) { return (o.trips || []).length > 1; }
+  function tripsCard(o) {
+    if (!multiTrip(o)) return '';
+    var planned = o.trips[0].status === 'PLANNED';
+    return '<section class="wp-card wp-card-pad" id="trips"><div class="flex flex-wrap items-center gap-2 mb-1"><div class="wp-card-title">' + U.icon('truck') + 'เที่ยวรถ</div>' +
+      '<span class="wp-badge wp-badge-navy num">' + o.trips.length + ' เที่ยว</span>' +
+      (planned ? '' : '<span class="wp-badge wp-badge-' + (o.trips_done === o.trips.length ? 'green' : 'gold') + ' num">รับแล้ว ' + o.trips_done + '/' + o.trips.length + '</span>') +
+      (hasVal(o.net_total) ? '<span class="ml-auto text-sm">น้ำหนักสุทธิรวม <b class="num text-navy">' + U.qty(o.net_total) + '</b> ตัน</span>' : '') + '</div>' +
+      (planned ? '<div class="wp-muted text-sm mb-1">แผนเที่ยวรถตามที่สั่ง — เมื่อชำระเงินแล้วแต่ละเที่ยวจะมีสถานะของตัวเอง หากต้องการเปลี่ยนรถกรุณาแจ้งแอดมิน</div>' : '') +
+      '<div class="divide-y divide-slate-200">' + o.trips.map(function (tr) {
+        var times = [];
+        if (tr.arrived_at) times.push('เข้า ' + U.thaiDate(tr.arrived_at, true));
+        if (tr.released_at) times.push('ออก ' + U.thaiDate(tr.released_at, true));
+        var canShare = tr.pickup_url && !tr.done && o.driver_link;
+        return '<div class="py-3 flex gap-3 items-start">' +
+          '<span class="tk-trip-no num' + (tr.done ? ' done' : '') + '">' + esc(tr.trip_no) + '</span>' +
+          '<div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-x-2 gap-y-1">' +
+          '<span class="wp-plate" style="font-size:.95rem">' + esc(tr.truck_plate || '-') + '</span>' +
+          '<span class="font-medium">' + esc(tr.items_text || '') + '</span></div>' +
+          ((tr.driver_name || times.length) ? '<div class="wp-muted text-sm mt-0.5">' + esc([tr.driver_name ? 'คนขับ ' + tr.driver_name : ''].concat(times).filter(Boolean).join(' • ')) + '</div>' : '') +
+          (hasVal(tr.weighbridge_weight) ? '<div class="text-sm mt-1">น้ำหนักสุทธิ <b class="num text-navy" style="font-size:1.05rem">' + U.qty(tr.weighbridge_weight) + '</b> ตัน' +
+            (hasVal(tr.weight_in) && hasVal(tr.weight_out) ? ' <span class="wp-muted num">(เข้า ' + U.qty(tr.weight_in) + ' / ออก ' + U.qty(tr.weight_out) + ')</span>' : '') +
+            (hasVal(tr.charge_amount) ? ' • ค่าหิน <b class="num">' + U.money(tr.charge_amount) + '</b> บาท ' +
+              (tr.pay_status === 'DUE' ? '<span class="wp-badge wp-badge-red">ค้างชำระ ' + U.money(tr.pay_due) + '</span>'
+                : tr.pay_status === 'ACCOUNT' ? '<span class="wp-badge wp-badge-blue">ตัดเงินฝาก</span>' : '<span class="wp-badge wp-badge-green">ชำระแล้ว</span>') : '') + '</div>' : '') +
+          ((tr.delivery_note || tr.weighbridge_url || canShare) ? '<div class="flex flex-wrap gap-2 mt-2">' +
+            (tr.delivery_note ? '<a class="wp-btn wp-btn-outline wp-btn-sm" target="_blank" rel="noopener" href="' + esc(tr.delivery_note.url) + '">' + U.icon('doc') + 'ใบส่งสินค้า</a>' : '') +
+            (tr.weighbridge_url ? '<a class="wp-btn wp-btn-outline wp-btn-sm" target="_blank" rel="noopener" href="' + esc(tr.weighbridge_url) + '">' + U.icon('scale') + 'รูปใบชั่ง</a>' : '') +
+            (canShare ? '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-share-trip="' + esc(tr.trip_no) + '">' + U.icon('share') + 'ส่งลิงก์ให้คันนี้</button>' : '') +
+            '</div>' : '') +
+          '</div><span class="wp-badge wp-badge-' + (TRIP_CLS[tr.status] || 'slate') + '" style="flex:none">' + esc(tr.status_label) + '</span></div>';
+      }).join('') + '</div></section>';
   }
 
   function lineCard(o) {
@@ -205,8 +320,9 @@
       '<dt>รูปแบบ</dt><dd>' + (o.delivery_type === 'STORE_DELIVERY' ? 'ร้านจัดส่งถึงหน้างาน' : 'นำรถมารับเองที่โรงโม่') + '</dd>' +
       (o.delivery_address ? '<dt>ที่อยู่จัดส่ง</dt><dd>' + esc(o.delivery_address) + '</dd>' : '') +
       '<dt>นัดรับ</dt><dd>' + esc(U.thaiDayName(o.scheduled_date) + ' ' + U.thaiDate(o.scheduled_date)) + (o.scheduled_time_slot ? ' • ' + esc(o.scheduled_time_slot) + ' น.' : '') + '</dd>' +
-      (o.truck_plate ? '<dt>ทะเบียนรถ</dt><dd><span class="wp-plate" style="font-size:1rem">' + esc(o.truck_plate) + '</span></dd>' : '') +
-      (o.driver_name ? '<dt>คนขับรถ</dt><dd>' + esc(o.driver_name) + (o.driver_phone ? ' <span class="num wp-muted">' + esc(o.driver_phone) + '</span>' : '') + '</dd>' : '') +
+      (multiTrip(o) ? '<dt>รถที่เข้ารับ</dt><dd><a class="underline" href="#trips">' + o.trips.length + ' เที่ยว (ดูรายการเที่ยวรถ)</a></dd>'
+        : (o.truck_plate ? '<dt>ทะเบียนรถ</dt><dd><span class="wp-plate" style="font-size:1rem">' + esc(o.truck_plate) + '</span></dd>' : '') +
+          (o.driver_name ? '<dt>คนขับรถ</dt><dd>' + esc(o.driver_name) + (o.driver_phone ? ' <span class="num wp-muted">' + esc(o.driver_phone) + '</span>' : '') + '</dd>' : '')) +
       (o.customer_note ? '<dt>หมายเหตุ</dt><dd>' + esc(o.customer_note) + '</dd>' : '') +
       '</dl></section>';
   }
@@ -237,7 +353,7 @@
       '<button class="wp-btn wp-btn-ghost wp-btn-sm" id="refresh" type="button">' + U.icon('refresh') + 'รีเฟรช</button></div></div>' +
       '<div class="hidden md:block mt-5">' + U.hsteps(o.steps) + '</div>' +
       '<div class="wp-muted text-xs mt-3">สั่งเมื่อ ' + esc(U.thaiDate(o.created_at, true)) + ' • อัปเดตล่าสุด ' + esc(U.thaiDate(o.updated_at, true)) + ' • หน้านี้อัปเดตอัตโนมัติ</div></div>' +
-      '<div class="grid lg:grid-cols-3 gap-4"><div class="lg:col-span-2 space-y-4">' + actionPanel(o) +
+      '<div class="grid lg:grid-cols-3 gap-4"><div class="lg:col-span-2 space-y-4">' + actionPanel(o) + tripsCard(o) + moneyCard(o) +
       (docs ? '<section class="wp-card wp-card-pad"><div class="wp-card-title mb-3">' + U.icon('doc') + 'เอกสารของคุณ</div><div class="flex flex-wrap gap-2">' + docs + '</div></section>' : '') +
       detailCard(o) + '</div>' +
       '<div class="space-y-4"><section class="wp-card wp-card-pad"><div class="wp-card-title mb-3">' + U.icon('clock') + 'สถานะคำสั่งซื้อ</div>' + U.stepper(o.steps) + '</section>' +
@@ -252,6 +368,19 @@
     if (r) r.addEventListener('click', function () { U.busy(r, load(true)); });
     var share = document.getElementById('share-driver');
     if (share) share.addEventListener('click', function () { U.shareLine(order.driver_link.share_text).catch(function () { /* ผู้ใช้ปิดหน้าแชร์ */ }); });
+    // ส่งลิงก์บัตรคิวที่เปิดตรงเที่ยวของรถคันนั้น
+    U.qsa('[data-share-trip]', app).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var no = Number(b.getAttribute('data-share-trip'));
+        var tr = (order.trips || []).filter(function (x) { return Number(x.trip_no) === no; })[0];
+        if (!tr || !tr.pickup_url) return;
+        var text = '🪨 บัตรคิวรับหิน W PAT\nออเดอร์ ' + order.tracking_code + ' — เที่ยวที่ ' + tr.trip_no + '/' + order.trips.length +
+          '\nทะเบียนรถ: ' + (tr.truck_plate || '-') + '\nรายการ: ' + (tr.items_text || '') +
+          '\n\nเปิดบัตรคิว + แผนที่นำทาง 👉 ' + tr.pickup_url;
+        var pr = U.shareLine(text);
+        if (pr && pr.catch) pr.catch(function () { U.copy(text); });
+      });
+    });
     var link = document.getElementById('link-line');
     if (link) link.addEventListener('click', function () {
       if (!WPLiff.state.loggedIn) { WPLiff.login(); return; }
@@ -316,7 +445,12 @@
     ]).then(function () {
       U.loading(false);
       if (order) render(); // วาดอีกครั้งเมื่อรู้สถานะ LIFF แล้ว
-      timer = setInterval(function () { if (!document.hidden && order && !order.cancelled && order.order_status !== 'COMPLETED') load(); }, 30000);
+      // ปิดงานแล้วแต่เงินยังไม่ลงตัว (ค้างชำระ/สลิปรอตรวจ) ยังอัปเดตหน้าต่อ
+      timer = setInterval(function () {
+        var m = order && order.money;
+        var moneyOpen = !!m && (m.due_now > 0 || m.pending > 0);
+        if (!document.hidden && order && !order.cancelled && (order.order_status !== 'COMPLETED' || moneyOpen)) load();
+      }, 30000);
     });
   }
 

@@ -2,10 +2,11 @@
 <html lang="th">
 <head>
 <meta charset="UTF-8">
-<title>ใบเสร็จรับเงิน / ใบกำกับภาษี {{DOC_NUMBER}}</title>
+<title>{{RECEIPT_TITLE}} {{DOC_NUMBER}}</title>
 <!--
   แบบฟอร์ม: ใบเสร็จรับเงิน / ใบกำกับภาษี (RECEIPT / TAX INVOICE) — อ้างอิงแบบฟอร์มจริงของ บริษัท ดับบลิว พัทธ์ จำกัด
   ระบบพิมพ์ 2 ชุดอัตโนมัติ: ต้นฉบับ (สำหรับลูกค้า) + สำเนา (สำหรับบัญชี)
+  หัวเอกสาร {{RECEIPT_TITLE}} เปลี่ยนตามรูปแบบที่ลูกค้าเลือก: เต็มรูป (มีชื่อ-ที่อยู่ผู้ซื้อ) หรืออย่างย่อ (ส่วน IF:FULL_TAX ถูกซ่อน)
   ตัวแปร: {{KEY}} = ข้อความ, {{{KEY}}} = HTML, <!--IF:KEY-->...<!--ENDIF:KEY--> = แสดงเมื่อมีค่า
   แก้ไขรูปแบบได้อิสระ แล้วอัปโหลดไฟล์ชื่อเดิมไว้ที่ Google Drive > 07_Templates_And_Assets เพื่อใช้แทนทันที
 -->
@@ -61,16 +62,16 @@
   </tr>
 </table>
 
-<div class="title">ใบเสร็จรับเงิน / ใบกำกับภาษี</div>
-<div class="title-en">RECEIPT / TAX INVOICE</div>
+<div class="title">{{RECEIPT_TITLE}}</div>
+<div class="title-en">{{RECEIPT_TITLE_EN}}</div>
 
 <table style="margin-top:10px">
   <tr>
     <td style="width:63%; padding-right:10px">
       <table class="info">
         <tr><td class="k">นามลูกค้า</td><td><b>{{CUSTOMER_NAME}}</b></td></tr>
-        <tr><td class="k">ที่อยู่</td><td>{{CUSTOMER_ADDRESS}}</td></tr>
-        <tr><td class="k">{{CUSTOMER_TAX_LABEL}}</td><td>{{CUSTOMER_TAX_ID}} &nbsp; {{CUSTOMER_BRANCH}}</td></tr>
+        <!--IF:FULL_TAX--><tr><td class="k">ที่อยู่</td><td>{{CUSTOMER_ADDRESS}}</td></tr>
+        <tr><td class="k">{{CUSTOMER_TAX_LABEL}}</td><td>{{CUSTOMER_TAX_ID}} &nbsp; {{CUSTOMER_BRANCH}}</td></tr><!--ENDIF:FULL_TAX-->
         <tr><td class="k">ผู้ติดต่อ / โทร</td><td>{{CONTACT_NAME}} &nbsp; {{CUSTOMER_PHONE}}</td></tr>
       </table>
     </td>

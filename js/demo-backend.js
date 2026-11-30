@@ -507,6 +507,7 @@ var SHEET = {
   SESSIONS: 'Sessions',
   FAQ: 'Chatbot_FAQ',
   POINTS: 'Points_Ledger',
+  LEDGER: 'Account_Ledger',
   SETTINGS: 'Settings_Templates'
 };
 
@@ -593,12 +594,14 @@ SCHEMA['Members'] = {
     'password_hash', 'billing_address', 'default_delivery_address', 'saved_trucks_json',
     'total_orders_count', 'total_spent_amount', 'total_quantity_ordered', 'last_order_at',
     'customer_segment', 'admin_internal_notes', 'points_balance', 'tier', 'line_chat_mode',
-    'is_registered_member', 'created_at', 'updated_at', 'customer_code', 'price_tier', 'tax_branch'],
-  num: ['total_orders_count', 'total_spent_amount', 'total_quantity_ordered', 'points_balance', 'price_tier'],
+    'is_registered_member', 'created_at', 'updated_at', 'customer_code', 'price_tier', 'tax_branch',
+    'account_enabled', 'credit_limit', 'account_balance'],   // เงินฝาก/เครดิตของลูกค้า (ดู MoneyService.gs) — ยอดคงเหลือระบบคำนวณจาก Account_Ledger
+  num: ['total_orders_count', 'total_spent_amount', 'total_quantity_ordered', 'points_balance', 'price_tier', 'credit_limit', 'account_balance'],
   enums: {
     customer_segment: ['NEW', 'RETURNING', 'VIP'],
     line_chat_mode: ['BOT', 'HUMAN_MODE'],
-    is_registered_member: BOOL_
+    is_registered_member: BOOL_,
+    account_enabled: BOOL_
   }
 };
 
@@ -612,13 +615,17 @@ SCHEMA['Orders'] = {
     'total_amount', 'payment_status', 'order_status', 'last_trigger_event', 'admin_notes',
     'is_deleted', 'created_at', 'updated_at', 'customer_note', 'billing_address', 'vat_amount',
     'tax_branch', 'price_tier',
-    'tax_buyer_type'],   // ผู้ซื้อบนใบกำกับภาษี: COMPANY = นิติบุคคล/ผู้ประกอบการจด VAT, PERSON = บุคคลธรรมดา, ว่าง = ไม่ได้ขอระบุ
-  num: ['previous_order_count', 'subtotal', 'delivery_fee', 'discount', 'total_amount', 'vat_amount', 'price_tier'],
+    'tax_buyer_type',    // ผู้ซื้อบนใบกำกับภาษี: COMPANY = นิติบุคคล/ผู้ประกอบการจด VAT, PERSON = บุคคลธรรมดา, ว่าง = ใบกำกับภาษีอย่างย่อ
+    'trips_json', 'trip_count',    // แผนเที่ยวรถ (ออเดอร์เดียวหลายคัน/หลายเที่ยว) — ว่าง = เที่ยวเดียวทั้งออเดอร์ (ดู TripService.gs)
+    'payment_terms', 'paid_amount', 'charged_amount'],   // เงื่อนไขการชำระ + เงินที่รับแล้ว + ค่าหินตามน้ำหนักจริงของเที่ยวที่ชั่งแล้ว (ดู MoneyService.gs)
+  num: ['previous_order_count', 'subtotal', 'delivery_fee', 'discount', 'total_amount', 'vat_amount', 'price_tier', 'trip_count',
+    'paid_amount', 'charged_amount'],
   enums: {
     tax_buyer_type: ['COMPANY', 'PERSON'],
     is_repeat_customer: BOOL_,
     delivery_type: ['SELF_PICKUP', 'STORE_DELIVERY'],
-    payment_status: ['UNPAID', 'AWAITING_PAYMENT', 'SLIP_UPLOADED', 'REJECTED', 'PAID', 'CANCELLED'],
+    payment_terms: ['BEFORE', 'ON_PICKUP', 'ACCOUNT'],
+    payment_status: ['UNPAID', 'AWAITING_PAYMENT', 'SLIP_UPLOADED', 'REJECTED', 'PARTIAL', 'PAID', 'ACCOUNT', 'CANCELLED'],
     order_status: ['DRAFT', 'SUBMITTED', 'CONFIRMED', 'SLIP_UPLOADED', 'PAID_RECEIPT', 'PICKUP_ISSUED',
       'AT_QUARRY_LOADING', 'OUT_FOR_DELIVERY', 'COMPLETED', 'CANCELLED'],
     is_deleted: BOOL_
@@ -636,7 +643,8 @@ SCHEMA['Payments'] = {
   pk: 'payment_id',
   cols: ['payment_id', 'order_id', 'amount_paid', 'payment_method', 'transfer_datetime',
     'slip_drive_file_id', 'slip_drive_url', 'slip_hyperlink', 'verify_status', 'verified_by',
-    'verified_at', 'reject_reason', 'created_at'],
+    'verified_at', 'reject_reason', 'created_at',
+    'pickup_id', 'source', 'note'],   // เงินที่เก็บหน้าโรงโม่ผูกกับเที่ยวรถ | source: SLIP = ลูกค้าแนบสลิป, ADMIN = แอดมินบันทึก, QUARRY = เก็บที่โรงโม่
   num: ['amount_paid'],
   formula: ['slip_hyperlink'],
   enums: { verify_status: ['PENDING', 'APPROVED', 'REJECTED'], payment_method: ['TRANSFER', 'CASH', 'CHEQUE', 'OTHER'] }
@@ -645,7 +653,8 @@ SCHEMA['Payments'] = {
 SCHEMA['Documents'] = {
   pk: 'doc_id',
   cols: ['doc_id', 'order_id', 'doc_type', 'doc_number', 'version', 'drive_file_id', 'drive_pdf_url',
-    'drive_hyperlink', 'issued_by', 'issued_at', 'sent_to_customer_at', 'sent_to_quarry_at', 'is_void'],
+    'drive_hyperlink', 'issued_by', 'issued_at', 'sent_to_customer_at', 'sent_to_quarry_at', 'is_void',
+    'ref_id'],   // เอกสารรายเที่ยว (ใบส่งสินค้า): pickup_id ของเที่ยวรถ — ว่าง = เอกสารของทั้งออเดอร์
   num: ['version'],
   formula: ['drive_hyperlink'],
   enums: { doc_type: ['PO', 'INVOICE', 'RECEIPT', 'PICKUP_ORDER', 'QUARRY_DISPATCH', 'DELIVERY_NOTE'], is_void: BOOL_ }
@@ -657,9 +666,20 @@ SCHEMA['Quarry_Pickups'] = {
     'pickup_status', 'weighbridge_weight', 'weighbridge_drive_id', 'weighbridge_url',
     'loading_photo_drive_id', 'loading_photo_url', 'pod_drive_id', 'pod_url', 'receiver_name',
     'quarry_staff_id', 'quarry_notes', 'arrived_at', 'completed_at', 'en_route_at', 'released_at',
-    'weight_in', 'weight_out'],
-  num: ['weighbridge_weight', 'weight_in', 'weight_out'],
-  enums: { pickup_status: ['SCHEDULED', 'DRIVER_EN_ROUTE', 'AT_QUARRY', 'LOADING', 'OUT_FOR_DELIVERY', 'COMPLETED'] }
+    'weight_in', 'weight_out',
+    'trip_no', 'product_id', 'product_name', 'planned_qty', 'unit',   // 1 แถว = รถ 1 เที่ยว (เที่ยวเดียวทั้งออเดอร์: product_id ว่าง)
+    // เงินของเที่ยวนี้: ค่าหินตามน้ำหนักจริง (รวม VAT) | pay_status: PAID / DUE = ต้องเก็บเงิน / ACCOUNT = ตัดเงินฝาก | เงินที่เก็บหน้าโรงโม่
+    'charge_qty', 'charge_amount', 'pay_status', 'pay_due', 'collected_amount', 'collected_method', 'collected_by', 'collected_at'],
+  num: ['weighbridge_weight', 'weight_in', 'weight_out', 'trip_no', 'planned_qty', 'charge_qty', 'charge_amount', 'pay_due', 'collected_amount'],
+  enums: { pickup_status: ['SCHEDULED', 'DRIVER_EN_ROUTE', 'AT_QUARRY', 'LOADING', 'OUT_FOR_DELIVERY', 'COMPLETED', 'CANCELLED'] }
+};
+
+SCHEMA['Account_Ledger'] = {
+  pk: 'entry_id',
+  cols: ['entry_id', 'member_id', 'order_id', 'pickup_id', 'entry_type', 'amount', 'balance_after', 'method',
+    'note', 'created_by', 'created_at'],
+  num: ['amount', 'balance_after'],
+  enums: { entry_type: ['DEPOSIT', 'CHARGE', 'REFUND', 'ADJUST'] }
 };
 
 SCHEMA['Order_Status_History'] = {
@@ -1254,7 +1274,7 @@ var Analytics = {
     var itemsBy = Db.groupBy(SHEET.ITEMS, 'order_id');
     var quarryBy = Db.indexBy(SHEET.QUARRIES, 'quarry_id');
 
-    function exVat(o) { return num_(o.total_amount) - num_(o.vat_amount); }
+    function exVat(o) { return orderGross_(o) - orderVat_(o); }   // ออเดอร์ที่ปิดงานแล้วใช้ยอดตามน้ำหนักจริง
     function isPaid(o) { return self.PAID.indexOf(o.order_status) >= 0; }
 
     /* ---------- KPI ปฏิบัติการ (ทุกบทบาทแอดมิน) ---------- */
@@ -1460,7 +1480,7 @@ var Analytics = {
       };
     }
     var itemsBy = Db.groupBy(SHEET.ITEMS, 'order_id');
-    var pickupBy = Db.indexBy(SHEET.PICKUPS, 'order_id');
+    var pickupsBy = Db.groupBy(SHEET.PICKUPS, 'order_id');   // ออเดอร์หลายเที่ยวมีหลายแถว → รวมน้ำหนักสุทธิทุกเที่ยว
     var quarryBy = Db.indexBy(SHEET.QUARRIES, 'quarry_id');
     var docsBy = {};
     Db.all(SHEET.DOCUMENTS).forEach(function (x) {
@@ -1471,12 +1491,16 @@ var Analytics = {
       csv: this.toCsv(['วันที่สั่ง', 'รหัสออเดอร์', 'สถานะ', 'ลูกค้า', 'บริษัท', 'เบอร์โทร', 'ลูกค้าเก่า', 'รายการ', 'โรงโม่', 'ทะเบียนรถ',
         'วันนัดรับ', 'ช่วงเวลา', 'ยอดก่อน VAT', 'VAT', 'ยอดชำระ', 'น้ำหนักสุทธิ (ตัน)', 'เลขที่ใบแจ้งหนี้', 'เลขที่ใบเสร็จ', 'รูปแบบรับสินค้า'],
         Db.where(SHEET.ORDERS, function (o) { return !isTrue_(o.is_deleted) && o.order_status !== STATUS.DRAFT; }).map(function (o) {
-          var pk = pickupBy[o.order_id] || {};
+          var net = '';
+          (pickupsBy[o.order_id] || []).forEach(function (r) {
+            if (r.pickup_status !== 'CANCELLED' && hasValue_(r.weighbridge_weight)) net = round2_(num_(net) + num_(r.weighbridge_weight));
+          });
           var dc = docsBy[o.order_id] || {};
           return [o.created_at, o.tracking_code, STATUS_LABEL[o.order_status] || o.order_status, o.customer_name, o.company_name, o.phone,
             isTrue_(o.is_repeat_customer) ? 'ใช่' : 'ไม่', itemsTextOf_(itemsBy[o.order_id] || []), (quarryBy[o.quarry_id] || {}).name || '',
-            o.truck_plate, o.scheduled_date, o.scheduled_time_slot, round2_(num_(o.total_amount) - num_(o.vat_amount)), num_(o.vat_amount),
-            num_(o.total_amount), pk.weighbridge_weight === undefined ? '' : pk.weighbridge_weight, dc.INVOICE || '', dc.RECEIPT || '',
+            num_(o.trip_count) > 1 ? Trips.truckText(o) : o.truck_plate, o.scheduled_date, o.scheduled_time_slot,
+            round2_(orderGross_(o) - orderVat_(o)), orderVat_(o),
+            orderGross_(o), net, dc.INVOICE || '', dc.RECEIPT || '',
             o.delivery_type === DELIVERY.STORE_DELIVERY ? 'ร้านจัดส่ง' : 'รับเอง'];
         }))
     };
@@ -1567,7 +1591,7 @@ function buildRoutes_() {
     'public.linkLine': r(PUB, apiLinkLine_),
     'public.quoteDelivery': r(PUB, apiQuoteDelivery_),
     // ---- คนขับรถฝั่งลูกค้า (code + pass_key) ----
-    'pickup.get': r(PUB, function (p) { return OrderSvc.viewPickupCard(Auth.verifyDriverPass(p.code, p.key)); }),
+    'pickup.get': r(PUB, function (p) { return OrderSvc.viewPickupCard(Auth.verifyDriverPass(p.code, p.key), p.trip); }),
     'pickup.enRoute': r(PUB, function (p) { return apiPickupEvent_(p, 'ON_DRIVER_EN_ROUTE'); }),
     'pickup.arrive': r(PUB, function (p) { return apiPickupEvent_(p, 'ON_TRUCK_CHECKIN'); }),
     // ---- ยืนยันตัวตน ----
@@ -1586,16 +1610,27 @@ function buildRoutes_() {
     'member.updateProfile': r(MEM, apiMemberUpdate_),
     'member.listOrders': r(MEM, function (p, s) { return OrderSvc.listForMember(s.user_id); }),
     'member.points': r(MEM, apiMemberPoints_),
+    'member.account': r(MEM, function (p, s) { return apiAccountInfo_(memberOf_(s).member_id); }),
     // ---- ฝ่ายโรงโม่หิน ----
     'quarry.queue': r(QRY, function (p, s) { return OrderSvc.quarryQueue(s.quarry_id); }),
-    'quarry.lookup': r(QRY, function (p, s) { return quarryView_(quarryOrder_(p, s)); }),
+    'quarry.lookup': r(QRY, function (p, s) { var o = quarryOrder_(p, s); return quarryView_(o, quarryTrip_(o, p, 'ON_TRUCK_CHECKIN'), true); }),
     'quarry.checkin': r(QRY, apiQuarryCheckin_),
     'quarry.complete': r(QRY, apiQuarryComplete_),
+    'quarry.collect': r(QRY, apiQuarryCollect_),
     // ---- แอดมิน / ผู้บริหาร ----
     'admin.listOrders': r(ADM, function (p) { return OrderSvc.adminList(p); }),
     'admin.getOrder': r(ADM, function (p) { return OrderSvc.viewAdminFull(adminOrder_(p.order_id)); }),
     'admin.confirmOrder': r(ADM, function (p, s) { return adminFire_('ON_ADMIN_CONFIRM', p, s, { adjust: p.adjust || {}, note: p.note }); }),
-    'admin.approvePayment': r(ADM, function (p, s) { return adminFire_('ON_PAYMENT_APPROVED', p, s, { payment_method: p.payment_method, note: p.note }); }),
+    'admin.approvePayment': r(ADM, function (p, s) { return adminFire_('ON_PAYMENT_APPROVED', p, s, { payment_method: p.payment_method, amount: p.amount, note: p.note }); }),
+    // บันทึกรับเงิน 1 ก้อน (เงินสด/โอน/เช็ค) ของออเดอร์ที่ยังมียอดค้าง — ไม่ผูกกับสลิปที่รอตรวจ
+    'admin.recordPayment': r(ADM, function (p, s) {
+      if (!(num_(p.amount) > 0)) fail_('BAD_INPUT', 'กรุณากรอกจำนวนเงินที่รับ');
+      return adminFire_('ON_PAYMENT_APPROVED', p, s, { manual: true, amount: p.amount, payment_method: p.payment_method, pay_note: p.note, note: str_(p.note, 200) });
+    }),
+    'admin.setPaymentTerms': r(ADM, apiAdminSetPaymentTerms_),
+    'admin.accountSave': r(SUP, apiAdminAccountSave_),
+    'admin.accountDeposit': r(ADM, apiAdminAccountDeposit_),
+    'admin.accountLedger': r(ADM, function (p) { return apiAccountInfo_(p.member_id); }),
     'admin.rejectSlip': r(ADM, function (p, s) {
       if (!str_(p.reason, 300)) fail_('BAD_INPUT', 'กรุณาระบุเหตุผลที่ตีกลับสลิป');
       return adminFire_('ON_SLIP_REJECTED', p, s, { reason: p.reason, note: p.reason });
@@ -1605,6 +1640,7 @@ function buildRoutes_() {
       return adminFire_('ON_ORDER_CANCELLED', p, s, { reason: p.reason, note: p.reason });
     }),
     'admin.updateOrder': r(ADM, apiAdminUpdateOrder_),
+    'admin.setTrips': r(ADM, apiAdminSetTrips_),
     'admin.regenerateDocs': r(ADM, apiAdminRegenerateDocs_),
     'admin.resendNotification': r(ADM, apiAdminResend_),
     'admin.assignDriver': r(ADM, apiAdminAssignDriver_),
@@ -1661,12 +1697,19 @@ function apiBootstrap_(p, session) {
       phone: Settings.get('COMPANY_PHONE', ''), address: Settings.get('COMPANY_ADDRESS', ''),
       line_oa_id: Settings.get('LINE_OA_ID', '')
     },
-    flags: { store_delivery: delivery, loyalty_points: Settings.flag('ENABLE_LOYALTY_POINTS'), guest_recall: guestRecallEnabled_() },
+    flags: {
+      store_delivery: delivery, loyalty_points: Settings.flag('ENABLE_LOYALTY_POINTS'), guest_recall: guestRecallEnabled_(), abbr_tax_invoice: abbrTaxInvoiceAllowed_(),
+      pay_on_pickup: Settings.flag('ALLOW_PAY_ON_PICKUP'), by_actual_weight: Money.byActual()
+    },
+    default_payment_terms: Settings.get('DEFAULT_PAYMENT_TERMS', 'ON_PICKUP') === 'BEFORE' || !Settings.flag('ALLOW_PAY_ON_PICKUP') ? 'BEFORE' : 'ON_PICKUP',
     vat: { mode: Settings.get('VAT_MODE', 'EXCLUSIVE').toUpperCase(), rate: Settings.num('VAT_RATE', 7) },
     products: products,
     quarries: Db.where(SHEET.QUARRIES, function (q) { return isTrue_(q.is_active); }).map(function (q) { return OrderSvc.quarryPublic(q); }),
     time_slots: OrderSvc.timeSlots(),
-    order_rules: { advance_days_max: Settings.num('ORDER_ADVANCE_DAYS_MAX', 14), today: todayStr_() },
+    order_rules: {
+      advance_days_max: Settings.num('ORDER_ADVANCE_DAYS_MAX', 14), today: todayStr_(),
+      truck_capacity_default: Trips.defaultCapacity(), max_trips: Trips.maxPerOrder()   // ตัวช่วยแบ่งเที่ยวรถในหน้าสั่งซื้อ
+    },
     delivery: delivery ? { fee_base: Settings.num('DELIVERY_FEE_BASE', 0), fee_per_km: Settings.num('DELIVERY_FEE_PER_KM', 0) } : null,
     liff_id: Settings.get('LIFF_ID', ''),
     member: member ? Crm.memberView(member) : null
@@ -1675,6 +1718,8 @@ function apiBootstrap_(p, session) {
 
 function apiUploadSlip_(p) {
   var order = OrderSvc.findByCode(p.code);
+  if (Money.terms(order) === PAY_TERMS.ACCOUNT) fail_('INVALID_TRANSITION', 'ออเดอร์นี้ตัดจากเงินฝาก/เครดิต ไม่ต้องแนบสลิป');
+  if (isReleased_(order.order_status) && Money.state(order).outstanding <= 0) fail_('INVALID_TRANSITION', 'ออเดอร์นี้ชำระครบแล้ว ไม่มียอดค้างชำระ');
   TriggerEngine.fire('ON_SLIP_UPLOADED', order.order_id, {
     actor: { role: 'CUSTOMER', id: order.phone },
     image_base64: p.image_base64, mime: p.mime, amount: p.amount, transfer_datetime: p.transfer_datetime
@@ -1710,13 +1755,13 @@ function apiQuoteDelivery_(p) {
 
 function apiPickupEvent_(p, event) {
   var order = Auth.verifyDriverPass(p.code, p.key);
-  var card = OrderSvc.viewPickupCard(order);
+  var card = OrderSvc.viewPickupCard(order, p.trip);   // p.trip = เลขเที่ยว (ออเดอร์หลายเที่ยว)
   if (event === 'ON_DRIVER_EN_ROUTE' && !card.can_en_route) fail_('INVALID_TRANSITION', 'บันทึกสถานะกำลังเดินทางไปแล้ว');
   if (event === 'ON_TRUCK_CHECKIN' && !card.can_arrive) fail_('INVALID_TRANSITION', 'รถคันนี้เช็กอินเข้าโรงโม่ไปแล้ว');
   TriggerEngine.fire(event, order.order_id, {
-    actor: { role: 'CUSTOMER_DRIVER', id: order.truck_plate || 'driver' }, source: 'DRIVER'
+    actor: { role: 'CUSTOMER_DRIVER', id: card.truck_plate || 'driver' }, source: 'DRIVER', trip_no: card.trip_no
   });
-  return OrderSvc.viewPickupCard(Db.findOne(SHEET.ORDERS, 'order_id', order.order_id));
+  return OrderSvc.viewPickupCard(Db.findOne(SHEET.ORDERS, 'order_id', order.order_id), card.trip_no);
 }
 
 /* ============================================================================
@@ -1788,8 +1833,9 @@ function apiMemberPoints_(p, s) {
  * ========================================================================== */
 function quarryOrder_(p, s) {
   if (!s.quarry_id) fail_('FORBIDDEN', 'บัญชีนี้ยังไม่ได้ผูกกับโรงโม่');
+  // QR ของออเดอร์หลายเที่ยวเป็น "รหัสออเดอร์/เลขเที่ยว" เช่น WP-251129-AB2CD/2
   var order = p.order_id ? Db.findOne(SHEET.ORDERS, 'order_id', p.order_id)
-    : Db.findOne(SHEET.ORDERS, 'tracking_code', str_(p.code, 30).toUpperCase());
+    : Db.findOne(SHEET.ORDERS, 'tracking_code', str_(p.code, 40).toUpperCase().split('/')[0]);
   var visible = [STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING, STATUS.OUT_FOR_DELIVERY, STATUS.COMPLETED];
   if (!order || isTrue_(order.is_deleted) || String(order.quarry_id) !== String(s.quarry_id) || visible.indexOf(order.order_status) < 0) {
     fail_('NOT_FOUND', 'ไม่พบคิวรถนี้ในโรงโม่ของคุณ (หรือยังไม่ได้ออกใบสั่งของ)');
@@ -1797,28 +1843,83 @@ function quarryOrder_(p, s) {
   return order;
 }
 
-function quarryView_(order) {
-  return OrderSvc.viewQueue(order, Db.findOne(SHEET.PICKUPS, 'order_id', order.order_id),
-    orderItems_(order.order_id), Docs.activeDoc(order.order_id, 'QUARRY_DISPATCH'));
+/** เที่ยวรถที่ฝ่ายโรงโม่ทำรายการ: ระบุ pickup_id / เลขเที่ยว (จาก QR "รหัส/เที่ยว") หรือให้ระบบเลือกเที่ยวที่น่าจะใช่ */
+function quarryTrip_(order, p, event) {
+  var no = p.trip_no || (String(p.code || '').split('/')[1] || '');
+  return Trips.pick(order, { pickup_id: p.pickup_id, trip_no: no }, event);
+}
+
+/** คิวของเที่ยวรถ 1 เที่ยว (withSiblings = แนบรายการเที่ยวอื่นของออเดอร์เดียวกัน ให้หน้าสแกนเลือกคันที่ถูกต้องได้) */
+function quarryView_(order, row, withSiblings) {
+  var trips = Trips.list(order);
+  var trip = trips.filter(function (t) { return row && String(t.pickup_id) === String(row.pickup_id); })[0] || trips[0];
+  var items = orderItems_(order.order_id);
+  var collects = Money.quarryCollects();
+  var pays = Money.tripPays(order, trips, null, collects);
+  var v = OrderSvc.viewQueue(order, trip, items, Docs.activeDoc(order.order_id, 'QUARRY_DISPATCH'), trips.length, pays[trip.trip_no]);
+  v.needs_collect = collects && !!v.pay && v.pay.mode === 'COLLECT' && v.pay.weighed === true;
+  if (withSiblings && trips.length > 1) {
+    v.siblings = trips.map(function (t) {
+      return {
+        pickup_id: t.pickup_id, trip_no: t.trip_no, truck_plate: t.truck_plate,
+        items_text: Trips.itemsText(t, items), pickup_status: t.status
+      };
+    });
+  }
+  return v;
 }
 
 function apiQuarryCheckin_(p, s) {
   var order = quarryOrder_(p, s);
+  var row = quarryTrip_(order, p, 'ON_TRUCK_CHECKIN');
   TriggerEngine.fire('ON_TRUCK_CHECKIN', order.order_id, {
-    actor: { role: ROLE.QUARRY_STAFF, id: s.user_id }, source: 'QUARRY', weight_in: p.weight_in
+    actor: { role: ROLE.QUARRY_STAFF, id: s.user_id }, source: 'QUARRY', weight_in: p.weight_in, pickup_id: row.pickup_id
   });
-  return quarryView_(Db.findOne(SHEET.ORDERS, 'order_id', order.order_id));
+  return quarryView_(Db.findOne(SHEET.ORDERS, 'order_id', order.order_id), row);
 }
 
 function apiQuarryComplete_(p, s) {
   var order = quarryOrder_(p, s);
+  var row = quarryTrip_(order, p, 'ON_WEIGHBRIDGE_DONE');
   var result = TriggerEngine.fire('ON_WEIGHBRIDGE_DONE', order.order_id, {
-    actor: { role: ROLE.QUARRY_STAFF, id: s.user_id },
+    actor: { role: ROLE.QUARRY_STAFF, id: s.user_id }, pickup_id: row.pickup_id,
     weight_in: p.weight_in, weight_out: p.weight_out, net_weight: p.net_weight,
     weigh_image_base64: p.weigh_image_base64, weigh_mime: p.weigh_mime,
     load_image_base64: p.load_image_base64, load_mime: p.load_mime, notes: p.notes
   });
-  var view = quarryView_(Db.findOne(SHEET.ORDERS, 'order_id', order.order_id));
+  var view = quarryView_(Db.findOne(SHEET.ORDERS, 'order_id', order.order_id), row);
+  view.warning = result.warning || '';
+  view.order_completed = result.to === STATUS.COMPLETED || result.to === STATUS.OUT_FOR_DELIVERY;
+  return view;
+}
+
+/**
+ * ฝ่ายโรงโม่กด "รับเงินแล้ว" หลังชั่งหนัก (ลูกค้าจ่ายที่โรงโม่ หรือจ่ายส่วนต่างน้ำหนัก)
+ *   p = { order_id, pickup_id, method: CASH | TRANSFER, amount }  — amount ไม่ระบุ = ยอดที่ต้องเก็บของเที่ยวนั้น
+ */
+function apiQuarryCollect_(p, s) {
+  if (!Money.quarryCollects()) fail_('FEATURE_DISABLED', 'ร้านกำหนดให้แอดมินเป็นผู้บันทึกรับเงิน กรุณาแจ้งแอดมิน');
+  var order = quarryOrder_(p, s);
+  var row = quarryTrip_(order, p, 'ON_TRUCK_CHECKIN');
+  if (row.pay_status !== 'DUE' || !(num_(row.pay_due) > 0)) fail_('INVALID_TRANSITION', 'เที่ยวนี้ไม่มียอดที่ต้องเก็บ (อาจบันทึกรับเงินไปแล้ว) กรุณารีเฟรช');
+  var due = num_(row.pay_due);
+  var amount = num_(p.amount) > 0 ? round2_(p.amount) : due;
+  if (amount > due + Money.tol()) fail_('BAD_INPUT', 'จำนวนเงินมากกว่ายอดที่ต้องเก็บของเที่ยวนี้ (' + money_(due) + ' บาท)');
+  var method = p.method === 'TRANSFER' ? 'TRANSFER' : 'CASH';
+  var snap = Trips.snapshot(order, row);
+  var result = TriggerEngine.fire('ON_PAYMENT_APPROVED', order.order_id, {
+    actor: { role: ROLE.QUARRY_STAFF, id: s.user_id }, manual: true, amount: amount, payment_method: method,
+    pickup_id: row.pickup_id, source: 'QUARRY',
+    note: 'เก็บเงินหน้าโรงโม่ ' + money_(amount) + ' บาท (' + PAY_METHOD_LABEL[method] + ')' + (snap.label ? ' • ' + snap.label : '') + ' • ' + snap.truck_plate
+  });
+  var fresh = Db.findOne(SHEET.ORDERS, 'order_id', order.order_id);
+  Notify.admins('โรงโม่รับเงินแล้ว ' + order.tracking_code, [
+    'ลูกค้า: ' + (order.company_name || order.customer_name),
+    'รับ ' + money_(amount) + ' บาท (' + PAY_METHOD_LABEL[method] + ')' + (snap.label ? ' • ' + snap.label : '') + ' • ทะเบียน ' + snap.truck_plate,
+    method === 'TRANSFER' ? '→ เป็นเงินโอน กรุณาตรวจยอดเข้าบัญชี' : '',
+    Money.state(fresh).due_now > 0 ? 'ยังค้างอีก ' + money_(Money.state(fresh).due_now) + ' บาท' : ''
+  ], adminOrderUrl_(order), { badge: 'รับเงินหน้าโรงโม่', icon: '💵', button: 'เปิดออเดอร์นี้' });
+  var view = quarryView_(fresh, row);
   view.warning = result.warning || '';
   return view;
 }
@@ -1865,9 +1966,11 @@ function apiAdminUpdateOrder_(p, s) {
   if (effType === 'PERSON' && effTax && !validThaiId_(effTax)) fail_('BAD_INPUT', 'เลขประจำตัวประชาชนไม่ถูกต้อง กรุณาตรวจสอบ');
   if (effType === 'PERSON' && patch.tax_buyer_type !== undefined && order.tax_branch) { patch.tax_branch = ''; if (changed.indexOf('tax_branch') < 0) changed.push('tax_branch'); }
   if (f.billing_address !== undefined) set('billing_address', str_(f.billing_address, 400));
-  if (f.truck_plate !== undefined && str_(f.truck_plate, 30)) set('truck_plate', str_(f.truck_plate, 30));
-  if (f.driver_name !== undefined) set('driver_name', str_(f.driver_name, 80));
-  if (f.driver_phone !== undefined) set('driver_phone', normalizePhone_(f.driver_phone));
+  if (Trips.count(order) < 2) {   // ออเดอร์หลายเที่ยวแก้รถที่ "แผนเที่ยวรถ" (admin.setTrips) เท่านั้น
+    if (f.truck_plate !== undefined && str_(f.truck_plate, 30)) set('truck_plate', str_(f.truck_plate, 30));
+    if (f.driver_name !== undefined) set('driver_name', str_(f.driver_name, 80));
+    if (f.driver_phone !== undefined) set('driver_phone', normalizePhone_(f.driver_phone));
+  }
   if (f.scheduled_date !== undefined && f.scheduled_date) set('scheduled_date', assertDate_(f.scheduled_date));
   if (f.scheduled_time_slot !== undefined && f.scheduled_time_slot) set('scheduled_time_slot', str_(f.scheduled_time_slot, 20));
   if (f.admin_notes !== undefined) set('admin_notes', str_(f.admin_notes, 1000));
@@ -1875,7 +1978,7 @@ function apiAdminUpdateOrder_(p, s) {
   patch.updated_at = nowStr_();
   withLock_(function () {
     Db.update(SHEET.ORDERS, 'order_id', order.order_id, patch);
-    var pk = Db.findOne(SHEET.PICKUPS, 'order_id', order.order_id);
+    var pk = Trips.rows(order.order_id)[0];
     if (pk) {
       var pkPatch = {};
       ['truck_plate', 'driver_name', 'driver_phone'].forEach(function (k) { if (patch[k] !== undefined) pkPatch[k] = patch[k]; });
@@ -1892,6 +1995,130 @@ function apiAdminUpdateOrder_(p, s) {
   };
 }
 
+/**
+ * แอดมินเปลี่ยนเงื่อนไขการชำระของออเดอร์ (เช่น ลูกค้าโอนไม่ทัน ขอจ่ายที่โรงโม่ / ให้ตัดจากเงินฝาก)
+ *   ออเดอร์ที่ยืนยันแล้วและรอชำระ: เปลี่ยนเป็นจ่ายที่โรงโม่หรือเงินฝาก = ปล่อยคิวเข้าโรงโม่ทันที (เงินที่จ่ายมาแล้วบางส่วนถูกนับให้)
+ *   ปล่อยคิวแล้ว: เปลี่ยนกลับเป็น "โอนก่อนรับหิน" ไม่ได้ และการเปลี่ยนมีผลกับเที่ยวที่ยังไม่ได้ชั่งเท่านั้น
+ */
+function apiAdminSetPaymentTerms_(p, s) {
+  var order = adminOrder_(p.order_id);
+  var st = order.order_status;
+  if ([STATUS.SUBMITTED, STATUS.CONFIRMED, STATUS.SLIP_UPLOADED, STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING].indexOf(st) < 0) {
+    fail_('INVALID_TRANSITION', 'สถานะปัจจุบันเปลี่ยนเงื่อนไขการชำระไม่ได้');
+  }
+  var member = order.member_id ? Db.findOne(SHEET.MEMBERS, 'member_id', order.member_id) : null;
+  var terms = Money.assertTerms(p.payment_terms, order, member);
+  if (terms === Money.terms(order)) return { order: OrderSvc.viewAdminFull(order), released: false };
+  if (isReleased_(st) && terms === PAY_TERMS.BEFORE) fail_('INVALID_TRANSITION', 'ออเดอร์นี้ปล่อยคิวเข้าโรงโม่แล้ว เปลี่ยนเป็น "โอนก่อนเข้ารับหิน" ไม่ได้');
+  if (st === STATUS.SLIP_UPLOADED && terms !== PAY_TERMS.BEFORE) fail_('INVALID_TRANSITION', 'มีสลิปรอตรวจอยู่ กรุณายืนยันรับเงินหรือตีกลับสลิปก่อนเปลี่ยนเงื่อนไข');
+  var actor = { role: s.role, id: s.user_id };
+  Db.update(SHEET.ORDERS, 'order_id', order.order_id, { payment_terms: terms, updated_at: nowStr_() });
+  var fresh = Db.findOne(SHEET.ORDERS, 'order_id', order.order_id);
+  TriggerEngine.log(fresh, 'ON_PAYMENT_TERMS_CHANGED', 'เปลี่ยนเงื่อนไขการชำระ → ' + PAY_TERMS_LABEL[terms], false, actor);
+  var result = null;
+  if (st === STATUS.CONFIRMED && terms !== PAY_TERMS.BEFORE) {
+    result = TriggerEngine.issueDocumentsAndRelease(fresh, actor);   // ปล่อยคิวเข้าโรงโม่
+  } else if (isReleased_(st)) {
+    Money.sync(order.order_id);
+    Notify.quarryStaff(fresh.quarry_id, 'เปลี่ยนการชำระเงิน ' + fresh.tracking_code, quarryOrderLines_(fresh), { badge: 'เปลี่ยนการชำระเงิน', icon: '💳' });
+  }
+  return {
+    order: OrderSvc.viewAdminFull(Db.findOne(SHEET.ORDERS, 'order_id', order.order_id)),
+    released: !!result, result: result
+  };
+}
+
+/* ---------------- เงินฝาก / เครดิตของลูกค้า ---------------- */
+function apiAccountInfo_(memberId) {
+  var m = Db.findOne(SHEET.MEMBERS, 'member_id', memberId);
+  if (!m) fail_('NOT_FOUND', 'ไม่พบข้อมูลลูกค้า');
+  return { account: Account.view(m), ledger: Account.ledger(m.member_id, 200) };
+}
+
+/** เปิด/ปิดบัญชีเงินฝาก และกำหนดวงเงินเครดิต (ผู้บริหารเท่านั้น) */
+function apiAdminAccountSave_(p, s) {
+  var m = Db.findOne(SHEET.MEMBERS, 'member_id', p.member_id);
+  if (!m) fail_('NOT_FOUND', 'ไม่พบข้อมูลลูกค้า');
+  var patch = { updated_at: nowStr_() };
+  if (p.account_enabled !== undefined) patch.account_enabled = isTrue_(p.account_enabled) ? 'TRUE' : 'FALSE';
+  if (p.credit_limit !== undefined) {
+    var limit = round2_(p.credit_limit);
+    if (limit < 0 || limit > 100000000) fail_('BAD_INPUT', 'วงเงินเครดิตไม่ถูกต้อง');
+    patch.credit_limit = limit;
+  }
+  if (!hasValue_(m.account_balance)) patch.account_balance = 0;
+  Db.update(SHEET.MEMBERS, 'member_id', m.member_id, patch);
+  return apiAccountInfo_(m.member_id);
+}
+
+/**
+ * บันทึกเงินเข้า/ปรับยอดบัญชีลูกค้า
+ *   p.kind = DEPOSIT (ลูกค้าวางเงิน) | REFUND (คืนเงินให้ลูกค้า — ยอดลดลง) | ADJUST (ปรับยอด ใส่ค่าบวกหรือลบ — ผู้บริหารเท่านั้น)
+ */
+function apiAdminAccountDeposit_(p, s) {
+  var m = Db.findOne(SHEET.MEMBERS, 'member_id', p.member_id);
+  if (!m) fail_('NOT_FOUND', 'ไม่พบข้อมูลลูกค้า');
+  if (!Account.enabled(m)) fail_('BAD_INPUT', 'ลูกค้ารายนี้ยังไม่ได้เปิดบัญชีเงินฝาก/เครดิต');
+  var kind = ['DEPOSIT', 'REFUND', 'ADJUST'].indexOf(p.kind) >= 0 ? p.kind : 'DEPOSIT';
+  var amount = round2_(p.amount);
+  if (kind === 'ADJUST') {
+    if (s.role !== ROLE.SUPER_ADMIN) fail_('FORBIDDEN', 'การปรับยอดทำได้เฉพาะผู้บริหาร');
+    if (!amount) fail_('BAD_INPUT', 'กรุณากรอกจำนวนเงินที่ปรับ (บวกหรือลบ)');
+    if (!str_(p.note, 300)) fail_('BAD_INPUT', 'กรุณาระบุเหตุผลที่ปรับยอด');
+  } else {
+    if (!(amount > 0)) fail_('BAD_INPUT', 'กรุณากรอกจำนวนเงินให้ถูกต้อง');
+    if (kind === 'REFUND') amount = -amount;
+  }
+  if (Math.abs(amount) > 100000000) fail_('BAD_INPUT', 'จำนวนเงินสูงผิดปกติ กรุณาตรวจสอบ');
+  var method = ['CASH', 'CHEQUE', 'TRANSFER', 'OTHER'].indexOf(p.method) >= 0 ? p.method : 'TRANSFER';
+  Account.post(m.member_id, kind, amount, { method: kind === 'ADJUST' ? '' : method, note: p.note }, s.user_id);
+  return apiAccountInfo_(m.member_id);
+}
+
+/**
+ * แอดมินจัด/แก้แผนเที่ยวรถของออเดอร์ (ออเดอร์เดียวหลายคัน/หลายเที่ยว)
+ *   p.trips = [{ pickup_id?, truck_plate, driver_name, driver_phone, product_id, qty }]  ([] หรือ 1 รายการ = เที่ยวเดียวทั้งออเดอร์)
+ *   p.allow_mismatch = true เมื่อแอดมินยืนยันให้บันทึกแม้ยอดรวมไม่เท่ากับที่สั่ง (เช่น ปิดงานก่อนครบ)
+ * หลังปล่อยคิวแล้ว: เที่ยวที่รถเข้าโรงโม่แล้วแก้ไม่ได้ เที่ยวที่เหลือแก้/เพิ่ม/ยกเลิกได้ — ถ้าไม่เหลือเที่ยวค้าง ออเดอร์ปิดงานทันที
+ */
+function apiAdminSetTrips_(p, s) {
+  var order = adminOrder_(p.order_id);
+  var editable = [STATUS.SUBMITTED, STATUS.CONFIRMED, STATUS.SLIP_UPLOADED, STATUS.PAID_RECEIPT, STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING];
+  if (order.delivery_type !== DELIVERY.SELF_PICKUP) fail_('BAD_INPUT', 'ออเดอร์ที่ร้านจัดส่งเองไม่ต้องจัดเที่ยวรถ');
+  var actor = { role: s.role, id: s.user_id };
+  var res = withLock_(function () {
+    var cur = adminOrder_(order.order_id);
+    if (editable.indexOf(cur.order_status) < 0) fail_('INVALID_TRANSITION', 'ออเดอร์ที่ปิดงานหรือยกเลิกแล้วแก้แผนเที่ยวรถไม่ได้');
+    return Trips.replan(cur, p.trips, p.allow_mismatch === true);
+  });
+  var fresh = Db.findOne(SHEET.ORDERS, 'order_id', order.order_id);
+  TriggerEngine.log(fresh, 'ON_TRIPS_UPDATED', 'แก้แผนเที่ยวรถ → ' + Trips.truckText(fresh) +
+    (res.mismatch.length ? ' (ยอดรวมไม่เท่ากับที่สั่ง)' : ''), false, actor);
+  var warning = '';
+  var completed = false;
+  if ([STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING].indexOf(fresh.order_status) >= 0) {
+    // ปล่อยคิวแล้ว: ใบสั่งของ/ใบแจ้งคิว (ไม่ใช่เอกสารการเงิน) มีตารางเที่ยวรถ → ออกใหม่ให้ตรงกับแผนล่าสุด และบอกโรงโม่
+    try {
+      Docs.issue(fresh, 'PICKUP_ORDER', actor.id);
+      Docs.issue(fresh, 'QUARRY_DISPATCH', actor.id);
+    } catch (err) {
+      console.error('ออกเอกสารหลังแก้แผนเที่ยวรถไม่สำเร็จ: ' + (err && err.stack || err));
+      warning = 'บันทึกแผนเที่ยวรถแล้ว แต่ออกใบสั่งของ/ใบแจ้งคิวฉบับใหม่ไม่สำเร็จ กรุณากด "ออกเอกสารอีกครั้ง"';
+    }
+    Notify.quarryStaff(fresh.quarry_id, 'แก้แผนเที่ยวรถ ' + fresh.tracking_code, quarryOrderLines_(fresh).concat([
+      '→ แผนเที่ยวรถเปลี่ยน กรุณาดูคิวล่าสุดในระบบ'
+    ]), { badge: 'แก้แผนเที่ยวรถ', icon: '✏️' });
+    if (res.all_done && fresh.order_status === STATUS.AT_QUARRY_LOADING) {
+      TriggerEngine.fire('ON_ALL_TRIPS_DONE', fresh.order_id, { actor: actor, note: 'ปิดงาน: ไม่มีเที่ยวรถค้างรับแล้ว' });
+      completed = true;
+    }
+  }
+  return {
+    order: OrderSvc.viewAdminFull(Db.findOne(SHEET.ORDERS, 'order_id', order.order_id)),
+    mismatch: res.mismatch, completed: completed, warning: warning
+  };
+}
+
 /** ออกเอกสารชุดใหม่ (ใช้เมื่อ Chain Trigger สะดุด หรือแก้ข้อมูลหลังออกเอกสาร) */
 function apiAdminRegenerateDocs_(p, s) {
   var order = adminOrder_(p.order_id);
@@ -1905,7 +2132,10 @@ function apiAdminRegenerateDocs_(p, s) {
   } else if (st === STATUS.PAID_RECEIPT || st === STATUS.PICKUP_ISSUED || st === STATUS.AT_QUARRY_LOADING) {
     result = TriggerEngine.issueDocumentsAndRelease(order, actor);
   } else if (st === STATUS.COMPLETED || st === STATUS.OUT_FOR_DELIVERY) {
-    Docs.issue(order, 'DELIVERY_NOTE', actor.id);
+    // ใบส่งสินค้าออกรายเที่ยว → ออกใหม่ให้ทุกเที่ยวที่ชั่งน้ำหนักแล้ว
+    var doneRows = Trips.rows(order.order_id).filter(function (r) { return TRIP_DONE.indexOf(r.pickup_status) >= 0; });
+    if (!doneRows.length) Docs.issue(order, 'DELIVERY_NOTE', actor.id);
+    doneRows.forEach(function (r) { Docs.issue(order, 'DELIVERY_NOTE', actor.id, { pickup_id: r.pickup_id }); });
     TriggerEngine.log(order, 'ON_DOCUMENTS_REISSUED', 'ออกใบส่งสินค้าฉบับใหม่', false, actor);
     result = { event: 'ON_DOCUMENTS_REISSUED' };
   } else {
@@ -2181,6 +2411,15 @@ function guestRecallEnabled_() {
  *  - ข้อความผิดพลาดเหมือนกันทุกกรณี (ไม่บอกว่าเบอร์นี้เคยสั่งหรือไม่) และล็อกชั่วคราวเมื่อผิดซ้ำ
  *  - เบอร์ที่สมัครสมาชิกแล้วต้องเข้าสู่ระบบด้วยรหัสผ่าน (ไม่ให้ใช้ทางนี้ข้ามรหัสผ่าน)
  */
+/** รถทุกคันที่ใช้กับออเดอร์: รถหลัก + รถในแผนเที่ยวรถ */
+function orderTrucks_(o) {
+  var list = [{ plate: o.truck_plate, driver_name: o.driver_name, driver_phone: o.driver_phone }];
+  Trips.plan(o).forEach(function (t) {
+    list.push({ plate: t.truck_plate, driver_name: t.driver_name, driver_phone: t.driver_phone, capacity: t.capacity });
+  });
+  return list.filter(function (t) { return t.plate; });
+}
+
 function apiRecallCustomer_(p) {
   if (!guestRecallEnabled_()) fail_('FEATURE_DISABLED', 'ร้านยังไม่เปิดให้ดึงข้อมูลเดิมด้วยเบอร์โทร กรุณาสมัครสมาชิกหรือติดต่อแอดมิน');
   var phone = normalizePhone_(p.phone);
@@ -2201,10 +2440,11 @@ function apiRecallCustomer_(p) {
   var plate = normalizePlate_(proof);
   var matched = orders.some(function (o) {
     if (String(o.tracking_code).toUpperCase() === code) return true;
-    var stored = normalizePlate_(o.truck_plate);
-    if (!stored) return false;
-    // ตรงทั้งทะเบียน หรือพิมพ์เฉพาะส่วนหน้าโดยไม่ใส่จังหวัด (เช่น 70-1234) ซึ่งต้องยาวอย่างน้อย 6 ตัวอักษร
-    return stored === plate || (plate.length >= 6 && stored.indexOf(plate) === 0);
+    return orderTrucks_(o).some(function (t) {
+      var stored = normalizePlate_(t.plate);
+      // ตรงทั้งทะเบียน หรือพิมพ์เฉพาะส่วนหน้าโดยไม่ใส่จังหวัด (เช่น 70-1234) ซึ่งต้องยาวอย่างน้อย 6 ตัวอักษร
+      return !!stored && (stored === plate || (plate.length >= 6 && stored.indexOf(plate) === 0));
+    });
   });
   if (!matched) {
     cache.put(failKey, String(Number(cache.get(failKey) || 0) + 1), APP.LOGIN_LOCK_SECONDS);
@@ -2226,10 +2466,15 @@ function apiRecallCustomer_(p) {
   // ลูกค้าหนึ่งรายอาจใช้รถหลายคัน และออกใบกำกับภาษีหลายบริษัท → คืนทุกรายการที่เคยใช้ (ใหม่สุดก่อน) ให้หน้าเว็บนำไปให้เลือก
   var trucks = [], seen = {};
   orders.forEach(function (o) {
-    var k = normalizePlate_(o.truck_plate);
-    if (!k || seen[k] || trucks.length >= 10) return;
-    seen[k] = 1;
-    trucks.push({ plate: o.truck_plate, driver_name: o.driver_name || '', driver_phone: o.driver_phone || '' });
+    orderTrucks_(o).forEach(function (t) {
+      var k = normalizePlate_(t.plate);
+      if (!k) return;
+      if (seen[k]) { if (t.capacity && !seen[k].capacity) seen[k].capacity = t.capacity; return; }
+      if (trucks.length >= 10) return;
+      seen[k] = { plate: t.plate, driver_name: t.driver_name || '', driver_phone: t.driver_phone || '' };
+      if (t.capacity) seen[k].capacity = t.capacity;   // ความจุที่ลูกค้าเคยระบุให้รถคันนี้ (ตัน/เที่ยว)
+      trucks.push(seen[k]);
+    });
   });
   var companies = [], seenCo = {};
   orders.forEach(function (o) {
@@ -2726,6 +2971,7 @@ var Crm = {
       billing_address: m.billing_address || '',
       default_delivery_address: m.default_delivery_address || '',
       saved_trucks: this.parseTrucks(m.saved_trucks_json),
+      account: Account.view(m),   // เงินฝาก/เครดิต (ถ้าแอดมินเปิดให้) — ใช้เลือกวิธีชำระ "ตัดจากเงินฝาก"
       line_linked: !!m.line_user_id,
       has_password: !!m.password_hash,
       customer_segment: m.customer_segment || 'NEW',
@@ -2740,7 +2986,10 @@ var Crm = {
       var arr = JSON.parse(json || '[]');
       if (Object.prototype.toString.call(arr) !== '[object Array]') return [];
       return arr.map(function (t) {
-        return { plate: str_(t.plate, 30), driver_name: str_(t.driver_name, 80), driver_phone: normalizePhone_(t.driver_phone) };
+        var out = { plate: str_(t.plate, 30), driver_name: str_(t.driver_name, 80), driver_phone: normalizePhone_(t.driver_phone) };
+        var cap = round2_(t.capacity);   // ความจุที่ลูกค้าระบุให้รถคันนี้ (ตัน/เที่ยว) — ใช้ช่วยแบ่งเที่ยวรถ
+        if (cap > 0 && cap <= 200) out.capacity = cap;
+        return out;
       }).filter(function (t) { return t.plate; }).slice(0, 20);
     } catch (e) {
       return [];
@@ -2758,10 +3007,25 @@ var Crm = {
         found = true;
         if (truck.driver_name) t.driver_name = truck.driver_name;
         if (truck.driver_phone) t.driver_phone = truck.driver_phone;
+        if (num_(truck.capacity) > 0) t.capacity = num_(truck.capacity);
       }
     });
-    if (!found) list.unshift({ plate: truck.plate, driver_name: truck.driver_name || '', driver_phone: truck.driver_phone || '' });
+    if (!found) {
+      var fresh = { plate: truck.plate, driver_name: truck.driver_name || '', driver_phone: truck.driver_phone || '' };
+      if (num_(truck.capacity) > 0) fresh.capacity = num_(truck.capacity);
+      list.unshift(fresh);
+    }
     return JSON.stringify(list.slice(0, 20));
+  },
+
+  /** รวมรถทุกคันของออเดอร์ (รถในแผนเที่ยวรถ + รถหลัก) ลงรายชื่อรถประจำ — รถหลักอยู่บนสุด */
+  mergeOrderTrucks: function (json, order) {
+    var self = this;
+    var out = json || '[]';
+    Trips.plan(order).slice().reverse().forEach(function (t) {
+      out = self.mergeTruck(out, { plate: str_(t.truck_plate, 30), driver_name: t.driver_name, driver_phone: t.driver_phone, capacity: t.capacity });
+    });
+    return this.mergeTruck(out, { plate: str_(order.truck_plate, 30), driver_name: order.driver_name, driver_phone: order.driver_phone });
   },
 
   segmentOf: function (ordersCount, spent) {
@@ -2843,13 +3107,13 @@ var Crm = {
         tax_id: order.tax_buyer_type === 'PERSON' ? '' : order.tax_id,
         phone: phone, password_hash: '', billing_address: order.billing_address || '',
         default_delivery_address: order.delivery_address || '',
-        saved_trucks_json: this.mergeTruck('[]', truck),
+        saved_trucks_json: this.mergeOrderTrucks('[]', order),
         total_orders_count: 0, total_spent_amount: 0, total_quantity_ordered: 0, last_order_at: '',
         customer_segment: 'NEW', admin_internal_notes: '', points_balance: 0, tier: 'STANDARD',
         line_chat_mode: 'BOT', is_registered_member: 'FALSE', created_at: nowStr_(), updated_at: nowStr_()
       });
     } else {
-      var mPatch = { saved_trucks_json: this.mergeTruck(member.saved_trucks_json, truck), updated_at: nowStr_() };
+      var mPatch = { saved_trucks_json: this.mergeOrderTrucks(member.saved_trucks_json, order), updated_at: nowStr_() };
       if (!member.line_user_id && order.notify_line_user_id) mPatch.line_user_id = order.notify_line_user_id;
       if (order.tax_buyer_type !== 'PERSON') {
         if (!member.company_name && order.company_name) mPatch.company_name = order.company_name;
@@ -2885,7 +3149,7 @@ var Crm = {
     var last = '';
     done.forEach(function (o) {
       ids[o.order_id] = true;
-      spent += num_(o.total_amount);
+      spent += orderGross_(o);   // ออเดอร์ที่ปิดงานแล้วนับตามน้ำหนักจริง
       if (String(o.updated_at) > last) last = String(o.updated_at);
     });
     var qty = 0;
@@ -2912,7 +3176,7 @@ var Crm = {
       });
       if (already.length) return; // กันให้คะแนนซ้ำ
       var per = Settings.num('POINTS_BAHT_PER_POINT', 100) || 100;
-      var points = Math.floor(num_(order.total_amount) / per);
+      var points = Math.floor(orderGross_(order) / per);
       if (points <= 0) return;
       var balance = num_(member.points_balance) + points;
       Db.insert(SHEET.POINTS, {
@@ -2995,6 +3259,8 @@ var Crm = {
         admin_internal_notes: m.admin_internal_notes || '',
         saved_trucks: this.parseTrucks(m.saved_trucks_json)
       },
+      account: Account.view(m),
+      ledger: Account.ledger(m.member_id, 100),
       badge: this.badge(m, null),
       stats: {
         total_orders_count: num_(m.total_orders_count),
@@ -3046,7 +3312,9 @@ var Crm = {
  *    RECEIPT         ใบเสร็จรับเงิน / ใบกำกับภาษี         (ออกเมื่อยืนยันรับเงิน — ต้นฉบับ + สำเนา)
  *    PICKUP_ORDER    ใบสั่งของ (ไม่แสดงราคา)             (ออกเมื่อยืนยันรับเงิน — ให้คนขับถือเข้าโรงโม่)
  *    QUARRY_DISPATCH ใบแจ้งคิวโรงโม่ (ไม่แสดงราคา)       (ออกเมื่อยืนยันรับเงิน — ส่งให้ฝ่ายโรงโม่)
- *    DELIVERY_NOTE   ใบส่งสินค้า (น้ำหนักเข้า/ออก/สุทธิ)   (ออกเมื่อชั่งน้ำหนักปล่อยรถ)
+ *    DELIVERY_NOTE   ใบส่งสินค้า (น้ำหนักเข้า/ออก/สุทธิ)   (ออกเมื่อชั่งน้ำหนักปล่อยรถ — ออเดอร์หลายเที่ยวออกเที่ยวละ 1 ใบ)
+ *
+ *  ออเดอร์หลายคัน/หลายเที่ยว: ใบสั่งของและใบแจ้งคิวมี "ตารางเที่ยวรถ" ({{{TRIP_ROWS}}}) ส่วนใบเสร็จยังเป็นใบเดียวทั้งออเดอร์
  *
  *  ลำดับการหา Template:  (1) ไฟล์ชื่อเดียวกันในโฟลเดอร์ Drive 07_Templates_And_Assets
  *                        (2) BASE_URL/templates/<ไฟล์>   (3) Template สำรองในโค้ด
@@ -3214,7 +3482,11 @@ var Docs = {
     var items = orderItems_(order.order_id);
     var products = Db.indexBy(SHEET.PRODUCTS, 'product_id');
     var member = order.member_id ? Db.findOne(SHEET.MEMBERS, 'member_id', order.member_id) : null;
-    var pickup = Db.findOne(SHEET.PICKUPS, 'order_id', order.order_id) || {};
+    // เที่ยวรถ: เอกสารรายเที่ยว (extra.pickup_id) ใช้ข้อมูลของเที่ยวนั้น — เอกสารทั้งออเดอร์ใช้เที่ยวแรก
+    var trips = Trips.list(order);
+    var multi = trips.length > 1;
+    var trip = extra.pickup_id ? (trips.filter(function (t) { return String(t.pickup_id) === String(extra.pickup_id); })[0] || trips[0]) : trips[0];
+    var pickup = trip.row || {};
     var today = todayStr_();
 
     var d = {
@@ -3258,7 +3530,37 @@ var Docs = {
       }).join('')
     };
 
+    if (multi) {
+      d.TRIP_COUNT = String(trips.length);
+      if (docType === 'DELIVERY_NOTE') {
+        // ใบส่งสินค้าของเที่ยวนี้: รถและหินของเที่ยวนั้น
+        var tItems = Trips.itemsOf(trip, items);
+        d.TRIP_LABEL = 'เที่ยวที่ ' + trip.trip_no + ' / ' + trips.length;
+        d.TRUCK_PLATE = trip.truck_plate;
+        d.DRIVER_NAME = trip.driver_name;
+        d.DRIVER_PHONE = trip.driver_phone;
+        d.PRODUCT_NAMES = tItems.map(function (it) { return it.product_name; }).join(', ');
+        if (trip.product_id) d.PRODUCT_CODES = (products[trip.product_id] || {}).sku || '';
+        d.ITEMS_TEXT = tItems.map(function (it) { return it.product_name + ' ' + qty_(it.quantity) + ' ' + it.unit; }).join(', ');
+        d.QUANTITY_TEXT = tItems.map(function (it) { return qty_(it.quantity) + ' ' + it.unit; }).join(', ');
+      } else {
+        d.TRUCK_PLATE = trips.length + ' เที่ยว';
+        d.DRIVER_NAME = 'ดูตารางเที่ยวรถ';
+        d.DRIVER_PHONE = '';
+        d.TRIP_ROWS = trips.map(function (t) {
+          var ti = Trips.itemsOf(t, items)[0] || {};
+          return '<tr><td class="c">' + t.trip_no + '</td><td><b>' + escHtml_(t.truck_plate || '-') + '</b></td><td>' +
+            escHtml_(t.driver_name || '') + (t.driver_phone ? ' ' + escHtml_(t.driver_phone) : '') + '</td><td>' +
+            escHtml_((ti.product_name || '') + (ti.size_spec ? ' (' + ti.size_spec + ')' : '')) + '</td><td class="r">' +
+            qty_(ti.quantity) + ' ' + escHtml_(ti.unit || '') + '</td></tr>';
+        }).join('');
+      }
+    } else if (docType === 'DELIVERY_NOTE' && trip.row) {
+      d.TRUCK_PLATE = trip.truck_plate || order.truck_plate;
+    }
+
     if (docType === 'PICKUP_ORDER' || docType === 'QUARRY_DISPATCH') {
+      d.PAYMENT_NOTE = Money.note(order);   // โรงโม่/คนขับต้องรู้ว่าต้องเก็บเงินหรือไม่ (ไม่มีตัวเลข)
       d.QR_DATA_URI = this.qrDataUri(order.tracking_code);
       d.NOTE = Settings.get('TPL_PICKUP_NOTE', '');
       if (docType === 'QUARRY_DISPATCH') d.CUSTOMER_PHONE = order.phone;
@@ -3305,6 +3607,14 @@ var Docs = {
       d.GRAND_TOTAL = money_(grand);
       d.TOTAL_TEXT = bahtText_(grand);
       d.VAT_INCLUDED_NOTE = totals.vat_mode === 'INCLUDED' ? 'ราคาสินค้ารวมภาษีมูลค่าเพิ่มแล้ว' : '';
+      /* รูปแบบใบกำกับภาษีของใบเสร็จ
+       *   เต็มรูป (มาตรา 86/4)  : ลูกค้าระบุชื่อ-ที่อยู่ผู้ซื้อ (tax_buyer_type = COMPANY / PERSON)
+       *   อย่างย่อ (มาตรา 86/6) : ไม่ระบุผู้ซื้อ — ต้องมีคำว่า "ใบกำกับภาษีอย่างย่อ" และข้อความว่าราคารวมภาษีมูลค่าเพิ่มแล้ว */
+      var fullTax = order.tax_buyer_type === 'COMPANY' || order.tax_buyer_type === 'PERSON' || (!order.tax_buyer_type && !!order.tax_id);
+      d.FULL_TAX = fullTax ? '1' : '';
+      d.RECEIPT_TITLE = fullTax ? 'ใบเสร็จรับเงิน / ใบกำกับภาษี' : 'ใบเสร็จรับเงิน / ใบกำกับภาษีอย่างย่อ';
+      d.RECEIPT_TITLE_EN = fullTax ? 'RECEIPT / TAX INVOICE' : 'RECEIPT / ABBREVIATED TAX INVOICE';
+      if (!fullTax) d.VAT_INCLUDED_NOTE = 'จำนวนเงินทั้งสิ้นเป็นราคาที่รวมภาษีมูลค่าเพิ่มแล้ว';
       d.BANK_NAME = Settings.get('BANK_NAME', '');
       d.BANK_ACCOUNT_NAME = Settings.get('BANK_ACCOUNT_NAME', '');
       d.BANK_ACCOUNT_NO = Settings.get('BANK_ACCOUNT_NO', '');
@@ -3325,6 +3635,46 @@ var Docs = {
         d.PAY_TRANSFER_AMOUNT = method === 'TRANSFER' ? money_(grand) : '';
         d.PAY_CHEQUE_AMOUNT = method === 'CHEQUE' ? money_(grand) : '';
         d.PAID_AT = pay.transfer_datetime ? thaiDate_(pay.transfer_datetime, true) : thaiDate_(nowStr_(), true);
+
+        /* ใบเสร็จของเงิน 1 ก้อน (extra.payment_id): รับบางส่วน / เก็บหน้าโรงโม่หลังชั่งหนัก
+         *   เก็บครบทั้งเที่ยว → แสดงน้ำหนักจริง x ราคาต่อหน่วยของเที่ยวนั้น | นอกนั้น → แสดงเป็นรายการ "ชำระค่าสินค้า" ตามจำนวนเงินที่รับ */
+        if (extra.payment_id) {
+          var pr = Db.findOne(SHEET.PAYMENTS, 'payment_id', extra.payment_id) || {};
+          var got = num_(pr.amount_paid);
+          var sp = splitGross_(got);
+          var pTrip = pr.pickup_id ? Db.findOne(SHEET.PICKUPS, 'pickup_id', pr.pickup_id) : null;
+          var tripTxt = pTrip ? (multi ? ' เที่ยวที่ ' + tripNo_(pTrip) + '/' + trips.length : '') + ' ทะเบียน ' + (pTrip.truck_plate || '-') : '';
+          var pRows = [];
+          var ta = pTrip && hasValue_(pTrip.charge_amount) ? Money.tripAmount(order, pTrip, items, true) : null;
+          if (ta && ta.product_name && Math.abs(ta.gross - got) <= Money.tol()) {
+            pRows.push('<tr><td class="c">1</td><td>' + escHtml_(ta.product_name + (ta.size_spec ? ' (' + ta.size_spec + ')' : '')) +
+              '<br><span class="small">น้ำหนักสุทธิที่ชั่งได้' + escHtml_(tripTxt) + '</span></td><td class="r">' + qty_(ta.qty) + ' ' + escHtml_(ta.unit) +
+              '</td><td class="r">' + money_(ta.unit_price) + '</td><td class="r">' + money_(ta.ex) + '</td></tr>');
+            if (ta.ex - ta.net > 0.005) {
+              pRows.push('<tr><td class="c"></td><td>ส่วนลด</td><td></td><td></td><td class="r">-' + money_(ta.ex - ta.net) + '</td></tr>');
+            }
+            sp = { net: ta.net, vat: round2_(got - ta.net), mode: sp.mode, rate: sp.rate };
+            d.TRUCK_PLATE = pTrip.truck_plate || d.TRUCK_PLATE;
+          } else {
+            pRows.push('<tr><td class="c">1</td><td>ชำระค่าสินค้า ออเดอร์ ' + escHtml_(order.tracking_code) +
+              '<br><span class="small">' + escHtml_(d.ITEMS_TEXT + tripTxt) + '</span></td><td class="r">1 รายการ</td><td class="r">' +
+              money_(sp.net) + '</td><td class="r">' + money_(sp.net) + '</td></tr>');
+          }
+          for (var pp = pRows.length; pp < 8; pp++) pRows.push('<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td></tr>');
+          d.ITEM_ROWS = pRows.join('');
+          d.SUBTOTAL = money_(sp.net);
+          d.VAT_AMOUNT = sp.mode === 'NONE' ? '' : money_(sp.vat);
+          d.GRAND_TOTAL = money_(got);
+          d.TOTAL_TEXT = bahtText_(got);
+          var pm = pr.payment_method || 'CASH';
+          d.PAY_CASH_MARK = pm === 'CASH' ? 'X' : '';
+          d.PAY_TRANSFER_MARK = pm === 'TRANSFER' ? 'X' : '';
+          d.PAY_CHEQUE_MARK = pm === 'CHEQUE' ? 'X' : '';
+          d.PAY_CASH_AMOUNT = pm === 'CASH' ? money_(got) : '';
+          d.PAY_TRANSFER_AMOUNT = pm === 'TRANSFER' ? money_(got) : '';
+          d.PAY_CHEQUE_AMOUNT = pm === 'CHEQUE' ? money_(got) : '';
+          d.PAID_AT = thaiDate_(pr.verified_at || pr.transfer_datetime || nowStr_(), true);
+        }
       }
     }
     return d;
@@ -3334,6 +3684,15 @@ var Docs = {
   issue: function (order, docType, actorId, extra) {
     var def = DOC_DEF[docType];
     if (!def) throw new Error('ไม่รู้จักชนิดเอกสาร ' + docType);
+    // เอกสารรายเที่ยว (ใบส่งสินค้า): ผูกกับเที่ยวรถด้วย ref_id — ออกใบของเที่ยวใหม่ต้องไม่ยกเลิกใบของเที่ยวอื่น
+    // (แถวคิวรุ่นเก่าที่ไม่มี trip_no ใช้ ref_id ว่างเหมือนเดิม)
+    var ref = '';
+    if (extra && extra.payment_id) {
+      ref = 'PAY:' + extra.payment_id;   // ใบเสร็จของเงินแต่ละก้อน (รับเป็นงวด / เก็บหน้าโรงโม่) — อยู่ร่วมกันได้หลายใบ
+    } else if (extra && extra.pickup_id) {
+      var tripRow = Db.findOne(SHEET.PICKUPS, 'pickup_id', extra.pickup_id);
+      ref = (tripRow && hasValue_(tripRow.trip_no)) ? String(tripRow.pickup_id) : '';
+    }
     var docNumber = this.nextNumber(docType);
     var data = this.buildData(order, docType, docNumber, extra);
     var tpl = this.loadTemplate(def.file) || builtinTemplate_(docType);
@@ -3345,7 +3704,7 @@ var Docs = {
     return withLock_(function () {
       var version = 1;
       Db.where(SHEET.DOCUMENTS, function (r) {
-        return String(r.order_id) === String(order.order_id) && r.doc_type === docType;
+        return String(r.order_id) === String(order.order_id) && r.doc_type === docType && String(r.ref_id || '') === ref;
       }).forEach(function (r) {
         version = Math.max(version, num_(r.version) + 1);
         if (!isTrue_(r.is_void)) Db.update(SHEET.DOCUMENTS, 'doc_id', r.doc_id, { is_void: 'TRUE' });
@@ -3354,7 +3713,7 @@ var Docs = {
         doc_id: newId_('DOC'), order_id: order.order_id, doc_type: docType, doc_number: docNumber,
         version: version, drive_file_id: file.file_id, drive_pdf_url: file.view_url,
         drive_hyperlink: hyperlink_(file.view_url, 'เปิด PDF'), issued_by: actorId || 'SYSTEM',
-        issued_at: nowStr_(), sent_to_customer_at: '', sent_to_quarry_at: '', is_void: 'FALSE'
+        issued_at: nowStr_(), sent_to_customer_at: '', sent_to_quarry_at: '', is_void: 'FALSE', ref_id: ref
       });
     });
   },
@@ -3365,6 +3724,13 @@ var Docs = {
       return String(r.order_id) === String(orderId) && r.doc_type === docType && !isTrue_(r.is_void);
     });
     return list.length ? list[list.length - 1] : null;
+  },
+
+  /** เอกสารทั้งหมดของออเดอร์ที่ยังไม่ถูกยกเลิก (ใบส่งสินค้าอาจมีหลายใบ — เที่ยวละใบ) */
+  activeList: function (orderId) {
+    return Db.where(SHEET.DOCUMENTS, function (r) {
+      return String(r.order_id) === String(orderId) && !isTrue_(r.is_void);
+    });
   },
 
   activeDocs: function (orderId) {
@@ -3473,11 +3839,15 @@ function builtinTemplate_(docType) {
   } else if (docType === 'DELIVERY_NOTE') {
     body = '<table class="b"><tr><td class="k">รหัสลูกค้า</td><td>{{CUSTOMER_CODE}}</td><td class="k">รหัสสินค้า</td><td>{{PRODUCT_CODES}}</td></tr>' +
       '<tr><td class="k">ชื่อสินค้า</td><td colspan="3">{{PRODUCT_NAMES}}</td></tr>' +
+      '<!--IF:TRIP_LABEL--><tr><td class="k">เที่ยวรถ</td><td colspan="3"><b>{{TRIP_LABEL}}</b> &nbsp; {{QUANTITY_TEXT}}</td></tr><!--ENDIF:TRIP_LABEL-->' +
       '<tr><td class="k">เวลาเข้า</td><td>{{TIME_IN}}</td><td class="k">น้ำหนักเข้า</td><td>{{WEIGHT_IN}}</td></tr>' +
       '<tr><td class="k">เวลาออก</td><td>{{TIME_OUT}}</td><td class="k">น้ำหนักออก</td><td>{{WEIGHT_OUT}}</td></tr>' +
       '<tr><td class="k">น้ำหนักสุทธิ</td><td colspan="3"><b>{{NET_WEIGHT}}</b></td></tr></table>';
   } else {
     body = '<table class="b"><tr><th>ลำดับ</th><th>รหัส</th><th>สินค้า</th><th>จำนวน</th><th>หน่วย</th></tr>{{{ITEM_ROWS_NOPRICE}}}</table>' +
+      '<!--IF:TRIP_ROWS--><p><b>ตารางเที่ยวรถ ({{TRIP_COUNT}} เที่ยว)</b></p><table class="b"><tr><th>เที่ยว</th><th>ทะเบียนรถ</th><th>พนักงานขับรถ</th>' +
+      '<th>สินค้า</th><th>จำนวน</th></tr>{{{TRIP_ROWS}}}</table><!--ENDIF:TRIP_ROWS-->' +
+      '<!--IF:PAYMENT_NOTE--><p><b>การชำระเงิน:</b> {{PAYMENT_NOTE}}</p><!--ENDIF:PAYMENT_NOTE-->' +
       '<p>{{QUARRY_ADDRESS}}<br>{{QUARRY_RULES}}</p><!--IF:QR_DATA_URI--><img src="{{{QR_DATA_URI}}}" width="130"><!--ENDIF:QR_DATA_URI--><p>{{NOTE}}</p>';
   }
   return head + body + '<!--COPY_END--></body></html>';
@@ -3941,6 +4311,311 @@ function setupRichMenu() {
 }
 
 
+/* ===================== gas/MoneyService.gs ===================== */
+/**
+ * ============================================================================
+ *  MoneyService.gs — เงื่อนไขการชำระเงิน, คิดเงินตามน้ำหนักจริง, เงินฝากลูกค้า
+ * ============================================================================
+ *  ออกแบบตามหน้างานจริงของโรงโม่:
+ *    รถเข้า → ชั่งรถเปล่า → ตักหิน → ชั่งหนัก → คนขับรับใบส่งสินค้า / จ่ายเงิน (ถ้าเป็นลูกค้าเงินสด) → ออกรถ
+ *    น้ำหนักที่ตักจริงมักไม่เท่ากับที่สั่ง (สั่ง 30 ได้ 31–32 ตัน) → ค่าหินคิดจาก "น้ำหนักสุทธิที่ชั่งได้" ของแต่ละเที่ยว
+ *
+ *  เงื่อนไขการชำระเงินของออเดอร์ (Orders.payment_terms)
+ *    BEFORE    โอนก่อนเข้ารับหิน      — ชำระครบแล้วจึงปล่อยคิว (ขั้นตอนเดิม) ส่วนต่างน้ำหนักเก็บ/คืนภายหลัง
+ *    ON_PICKUP จ่ายที่โรงโม่เมื่อรับหิน — แอดมินยืนยันแล้วปล่อยคิวทันที เก็บเงินหลังชั่งหนักตามน้ำหนักจริง (โอนล่วงหน้าบางส่วนได้)
+ *    ACCOUNT   ตัดจากเงินฝาก / เครดิต  — ลูกค้าที่วางเงินไว้เป็นก้อนแล้วทยอยรับ ระบบตัดยอดทุกเที่ยว ไม่ต้องเก็บเงินที่โรงโม่
+ *
+ *  ตัวเลขของออเดอร์ (คำนวณสดจากชีต ไม่เชื่อค่าที่ส่งมาจากหน้าเว็บ)
+ *    charged     = ค่าหินของเที่ยวที่ชั่งแล้ว (ตามน้ำหนักจริง รวม VAT)
+ *    paid        = เงินที่รับแล้ว (Payments ที่ APPROVED)
+ *    due_now     = รับหินไปแล้วแต่ยังไม่ได้จ่าย = charged − paid  → ยอดที่โรงโม่ต้องเก็บจากคนขับ
+ *    outstanding = ยอดที่ยังต้องจ่ายทั้งออเดอร์ (รวมเที่ยวที่ยังไม่มารับ ตามแผน)
+ *  สถานะออเดอร์ (order_status) บอกเรื่อง "ของ" ส่วน payment_status บอกเรื่อง "เงิน" — แยกจากกัน
+ */
+
+var PAY_TERMS = { BEFORE: 'BEFORE', ON_PICKUP: 'ON_PICKUP', ACCOUNT: 'ACCOUNT' };
+var PAY_TERMS_LABEL = {
+  BEFORE: 'โอนก่อนเข้ารับหิน',
+  ON_PICKUP: 'จ่ายที่โรงโม่เมื่อรับหิน',
+  ACCOUNT: 'ตัดจากเงินฝาก / เครดิต'
+};
+var PAY_METHOD_LABEL = { CASH: 'เงินสด', TRANSFER: 'เงินโอน', CHEQUE: 'เช็ค', OTHER: 'อื่น ๆ' };
+
+/** ออเดอร์ปล่อยคิวเข้าโรงโม่แล้วหรือยัง */
+function isReleased_(status) {
+  return [STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING, STATUS.OUT_FOR_DELIVERY, STATUS.COMPLETED].indexOf(status) >= 0;
+}
+
+/** แยกยอดรวมออกเป็น ยอดก่อน VAT + VAT ตามโหมด VAT ของร้าน */
+function splitGross_(gross) {
+  var mode = Settings.get('VAT_MODE', 'EXCLUSIVE').toUpperCase();
+  var rate = Settings.num('VAT_RATE', 7);
+  gross = round2_(gross);
+  if (mode === 'NONE' || !(rate > 0)) return { net: gross, vat: 0, rate: rate, mode: mode };
+  var vat = round2_(gross * rate / (100 + rate));
+  return { net: round2_(gross - vat), vat: vat, rate: rate, mode: mode };
+}
+
+/** มูลค่าออเดอร์ที่ใช้ในรายงาน/CRM: ออเดอร์ที่ปิดงานแล้วใช้ยอดตามน้ำหนักจริง */
+function orderGross_(o) {
+  return (o.order_status === STATUS.COMPLETED && num_(o.charged_amount) > 0) ? num_(o.charged_amount) : num_(o.total_amount);
+}
+function orderVat_(o) {
+  return (o.order_status === STATUS.COMPLETED && num_(o.charged_amount) > 0) ? splitGross_(o.charged_amount).vat : num_(o.vat_amount);
+}
+
+var Money = {
+
+  tol: function () { return Math.max(Settings.num('PAYMENT_TOLERANCE_BAHT', 1), 0); },
+
+  terms: function (order) { return PAY_TERMS[String(order.payment_terms || '')] || PAY_TERMS.BEFORE; },
+
+  /** ปล่อยคิวได้โดยยังไม่ต้องชำระครบ */
+  payLater: function (order) { return this.terms(order) !== PAY_TERMS.BEFORE; },
+
+  byActual: function () { return isTrue_(Settings.get('CHARGE_BY_ACTUAL_WEIGHT', 'TRUE')); },
+
+  quarryCollects: function () { return isTrue_(Settings.get('QUARRY_COLLECTS_PAYMENT', 'TRUE')); },
+
+  /** ตรวจเงื่อนไขการชำระที่ขอมา — คืนค่าที่ใช้ได้ หรือ fail */
+  assertTerms: function (terms, order, member) {
+    terms = PAY_TERMS[String(terms || '')];
+    if (!terms) fail_('BAD_INPUT', 'เงื่อนไขการชำระเงินไม่ถูกต้อง');
+    if (terms === PAY_TERMS.ACCOUNT && !Account.enabled(member)) {
+      fail_('BAD_INPUT', 'ลูกค้ารายนี้ยังไม่ได้เปิดบัญชีเงินฝาก/เครดิต (เปิดได้ที่หน้าลูกค้า CRM)');
+    }
+    if (terms === PAY_TERMS.ON_PICKUP && order && order.delivery_type === DELIVERY.STORE_DELIVERY) {
+      fail_('BAD_INPUT', 'ออเดอร์ที่ร้านจัดส่งเองใช้ "จ่ายที่โรงโม่" ไม่ได้ กรุณาเลือกโอนก่อน หรือตัดจากเงินฝาก');
+    }
+    return terms;
+  },
+
+  /**
+   * ค่าหินของเที่ยวรถ 1 เที่ยว (รวม VAT)
+   *   useActual = true และชั่งแล้ว → น้ำหนักสุทธิจริง x ราคาต่อตัน (เฉพาะหินที่ขายเป็นตัน)
+   *   นอกนั้น → ตามจำนวนในแผน
+   * ส่วนลดของออเดอร์คิดเป็นสัดส่วนเดียวกันทุกเที่ยว | เที่ยวเดียวทั้งออเดอร์ที่มีหินหลายชนิด = ยอดตามที่สั่ง (แยกน้ำหนักรายชนิดไม่ได้)
+   */
+  tripAmount: function (order, row, items, useActual) {
+    var line = row.product_id
+      ? (items.filter(function (it) { return String(it.product_id) === String(row.product_id); })[0] || null)
+      : (items.length === 1 ? items[0] : null);
+    var sub = num_(order.subtotal);
+    var ratio = sub > 0 ? Math.min(Math.max(num_(order.discount) / sub, 0), 1) : 0;
+    var fee = order.delivery_type === DELIVERY.STORE_DELIVERY ? num_(order.delivery_fee) : 0;
+    var out = { qty: '', unit: '', unit_price: '', actual: false };
+    var ex;
+    if (line) {
+      var planned = hasValue_(row.planned_qty) ? num_(row.planned_qty) : num_(line.quantity);
+      var actual = !!useActual && this.byActual() && String(line.unit) === 'ตัน' && hasValue_(row.weighbridge_weight) && num_(row.weighbridge_weight) > 0;
+      out.qty = actual ? num_(row.weighbridge_weight) : planned;
+      out.unit = line.unit;
+      out.unit_price = num_(line.unit_price);
+      out.actual = actual;
+      out.product_name = line.product_name;
+      out.size_spec = line.size_spec;
+      ex = round2_(out.qty * out.unit_price);
+    } else {
+      ex = sub;
+    }
+    out.ex = ex;
+    out.net = round2_(ex * (1 - ratio) + fee);
+    out.gross = calcTotals_(out.net, 0, 0).total_amount;
+    return out;
+  },
+
+  /** ตัวเลขการเงินของออเดอร์ ณ ตอนนี้ */
+  state: function (order) {
+    var self = this;
+    var terms = this.terms(order);
+    var tol = this.tol();
+    var rows = Trips.rows(order.order_id);
+    var items = orderItems_(order.order_id);
+    var paid = 0, pending = 0;
+    Db.where(SHEET.PAYMENTS, function (p) { return String(p.order_id) === String(order.order_id); }).forEach(function (p) {
+      if (p.verify_status === 'APPROVED') paid += num_(p.amount_paid);
+      else if (p.verify_status === 'PENDING') pending += num_(p.amount_paid);
+    });
+    var charged = 0, cash = 0, account = 0, planned = 0, done = 0;
+    rows.forEach(function (r) {
+      if (TRIP_DONE.indexOf(r.pickup_status) >= 0) {
+        done++;
+        // เที่ยวที่ชั่งก่อนมีระบบคิดเงินตามน้ำหนักจริง (ไม่มี charge_amount) ถือยอดตามที่สั่ง
+        var c = hasValue_(r.charge_amount) ? num_(r.charge_amount) : self.tripAmount(order, r, items, false).gross;
+        charged += c;
+        if (r.pay_status === 'ACCOUNT') account += c; else cash += c;
+      } else {
+        planned += self.tripAmount(order, r, items, false).gross;
+      }
+    });
+    var allDone = rows.length > 0 && done === rows.length;
+    var expected = rows.length ? round2_(charged + planned) : num_(order.total_amount);
+    var accountPart = account + (terms === PAY_TERMS.ACCOUNT ? planned : 0);
+    function clip(n) { n = round2_(n); return n > tol ? n : 0; }
+    return {
+      terms: terms, tol: tol, paid: round2_(paid), pending: round2_(pending),
+      charged: round2_(charged), cash_charged: round2_(cash), account_charged: round2_(account),
+      expected: expected, ordered: num_(order.total_amount),
+      due_now: terms === PAY_TERMS.ACCOUNT && !cash ? 0 : clip(cash - paid),
+      outstanding: clip(expected - accountPart - paid),
+      overpaid: allDone ? clip(paid - cash) : 0,
+      all_done: allDone, trips: rows.length, done: done
+    };
+  },
+
+  /**
+   * คำนวณใหม่แล้วบันทึกลงชีต: ยอดรับ/ยอดคิดเงินของออเดอร์ และสถานะการชำระของแต่ละเที่ยว
+   * เงินที่รับมาแล้วถูกตัดให้เที่ยวที่ชั่งแล้วตามลำดับเวลา → รู้ว่าเที่ยวไหนยังต้องเก็บเงิน (pay_status = DUE)
+   */
+  sync: function (orderId) {
+    var self = this;
+    return withLock_(function () {
+      var order = Db.findOne(SHEET.ORDERS, 'order_id', orderId);
+      if (!order) return null;
+      var st = self.state(order);
+      var items = orderItems_(orderId);
+      var left = st.paid;
+      Trips.rows(orderId).filter(function (r) { return TRIP_DONE.indexOf(r.pickup_status) >= 0; })
+        .sort(function (a, b) { return String(a.released_at || a.completed_at).localeCompare(String(b.released_at || b.completed_at)) || (tripNo_(a) - tripNo_(b)); })
+        .forEach(function (r) {
+          if (r.pay_status === 'ACCOUNT') return;
+          var fresh = hasValue_(r.charge_amount);
+          var c = fresh ? num_(r.charge_amount) : self.tripAmount(order, r, items, false).gross;
+          var cover = Math.min(c, Math.max(left, 0));
+          left = round2_(left - cover);
+          if (!fresh) return;
+          var due = round2_(c - cover);
+          var ps = due <= st.tol ? 'PAID' : 'DUE';
+          var pd = ps === 'DUE' ? due : 0;
+          if (r.pay_status !== ps || num_(r.pay_due) !== pd) Db.update(SHEET.PICKUPS, 'pickup_id', r.pickup_id, { pay_status: ps, pay_due: pd });
+        });
+      var patch = {};
+      if (num_(order.paid_amount) !== st.paid || !hasValue_(order.paid_amount)) patch.paid_amount = st.paid;
+      if (num_(order.charged_amount) !== st.charged || !hasValue_(order.charged_amount)) patch.charged_amount = st.charged;
+      if (isReleased_(order.order_status)) {
+        var ps2 = st.outstanding <= 0 ? ((st.terms === PAY_TERMS.ACCOUNT && st.paid <= st.tol) ? 'ACCOUNT' : 'PAID')
+          : (st.paid > st.tol ? 'PARTIAL' : 'UNPAID');
+        if (order.payment_status !== ps2) patch.payment_status = ps2;
+      }
+      if (Object.keys(patch).length) Db.update(SHEET.ORDERS, 'order_id', orderId, patch);
+      return st;
+    });
+  },
+
+  /** ข้อมูลการเงินสำหรับหน้าเว็บของลูกค้า/แอดมิน */
+  view: function (order, st) {
+    st = st || this.state(order);
+    return {
+      terms: st.terms, terms_label: PAY_TERMS_LABEL[st.terms],
+      by_actual: this.byActual(),
+      ordered_total: st.ordered, expected_total: st.expected, charged: st.charged,
+      paid: st.paid, pending: st.pending, due_now: st.due_now, outstanding: st.outstanding, overpaid: st.overpaid,
+      all_done: st.all_done
+    };
+  },
+
+  /** ข้อความสั้นเรื่องการชำระเงิน (ไม่มีตัวเลข — ใช้กับฝ่ายโรงโม่/เอกสารที่ห้ามมีราคา) */
+  note: function (order, st) {
+    st = st || this.state(order);
+    if (st.terms === PAY_TERMS.ACCOUNT) return 'ลูกค้าเงินฝาก/เครดิต — ไม่ต้องเก็บเงินที่โรงโม่';
+    if (st.outstanding <= 0 && st.paid > 0) return 'ชำระเงินแล้ว';
+    if (st.terms === PAY_TERMS.ON_PICKUP) {
+      return (st.paid > st.tol ? 'ชำระแล้วบางส่วน — เก็บส่วนที่เหลือ' : 'ยังไม่ชำระ — เก็บเงิน') + 'เมื่อรับหิน (คิดตามน้ำหนักจริง)';
+    }
+    return st.paid > st.tol ? 'ชำระแล้วบางส่วน' : 'รอชำระเงิน';
+  },
+
+  /**
+   * สิ่งที่ต้องทำเรื่องเงินของแต่ละเที่ยว (สำหรับหน้าโรงโม่และบัตรคิวคนขับ) — คืน { เลขเที่ยว: pay }
+   *   mode: PAID = ชำระแล้ว | COLLECT = ต้องเก็บเงินจากคนขับ | ACCOUNT = ตัดยอดเงินฝาก/เครดิต
+   *   est = ยอดโดยประมาณก่อนชั่ง | due = ยอดที่ต้องเก็บหลังชั่ง (ตามน้ำหนักจริง)
+   * ตัวเลขถูกส่งเฉพาะเที่ยวที่ต้องเก็บเงินหรือเก็บเงินที่โรงโม่แล้วเท่านั้น และเฉพาะเมื่อ showAmounts
+   */
+  tripPays: function (order, trips, st, showAmounts) {
+    var self = this;
+    st = st || this.state(order);
+    var items = orderItems_(order.order_id);
+    var out = {};
+    var left = round2_(st.paid - st.cash_charged);   // เงินจ่ายล่วงหน้าที่ยังไม่ได้ใช้ → ตัดให้เที่ยวที่ยังไม่มารับตามลำดับ
+    trips.forEach(function (t) {
+      var r = t.row;
+      if (!r) return;
+      var pay;
+      if (TRIP_DONE.indexOf(t.status) >= 0) {
+        if (r.pay_status === 'ACCOUNT') pay = { mode: 'ACCOUNT', weighed: true };
+        else if (r.pay_status === 'DUE') pay = { mode: 'COLLECT', weighed: true, due: num_(r.pay_due) };
+        else pay = { mode: 'PAID', weighed: true };
+        if (hasValue_(r.collected_amount) && num_(r.collected_amount) > 0) {
+          pay.collected = num_(r.collected_amount);
+          pay.method = r.collected_method || '';
+          pay.method_label = PAY_METHOD_LABEL[r.collected_method] || '';
+        }
+      } else if (st.terms === PAY_TERMS.ACCOUNT) {
+        pay = { mode: 'ACCOUNT', weighed: false };
+      } else {
+        var planned = self.tripAmount(order, r, items, false).gross;
+        var cover = Math.min(planned, Math.max(left, 0));
+        left = round2_(left - cover);
+        var est = round2_(planned - cover);
+        pay = est <= st.tol ? { mode: 'PAID', weighed: false } : { mode: 'COLLECT', weighed: false, est: est };
+      }
+      pay.label = pay.mode === 'ACCOUNT' ? 'ลูกค้าเงินฝาก/เครดิต — ไม่ต้องเก็บเงิน'
+        : pay.mode === 'PAID' ? (pay.collected ? 'เก็บเงินแล้ว' : 'ชำระแล้ว')
+          : (pay.weighed ? 'ต้องเก็บเงินจากคนขับ' : 'เก็บเงินเมื่อรับหิน');
+      if (!showAmounts) { delete pay.est; delete pay.due; delete pay.collected; }
+      out[t.trip_no] = pay;
+    });
+    return out;
+  }
+};
+
+/* ============================================================================
+ * เงินฝาก / เครดิตของลูกค้า (Account_Ledger)
+ *   ลูกค้าวางเงินไว้เป็นก้อน → DEPOSIT (+) | รับหินแต่ละเที่ยว → CHARGE (−) ตามน้ำหนักจริง
+ *   ยอดคงเหลือติดลบได้ไม่เกินวงเงินเครดิต (credit_limit) — เกินแล้วระบบแจ้งแอดมิน แต่ไม่ขวางรถที่ชั่งแล้ว
+ * ========================================================================== */
+var Account = {
+
+  enabled: function (member) { return !!member && isTrue_(member.account_enabled); },
+
+  view: function (member) {
+    if (!member) return { enabled: false, balance: 0, credit_limit: 0, available: 0 };
+    var bal = round2_(member.account_balance), limit = Math.max(round2_(member.credit_limit), 0);
+    return { enabled: isTrue_(member.account_enabled), balance: bal, credit_limit: limit, available: round2_(bal + limit) };
+  },
+
+  /** ลงรายการในบัญชีลูกค้า (amount บวก = เงินเข้า, ลบ = ตัดยอด) — คืนยอดคงเหลือใหม่ */
+  post: function (memberId, type, amount, ref, actorId) {
+    ref = ref || {};
+    amount = round2_(amount);
+    if (!amount) return null;
+    return withLock_(function () {
+      var m = Db.findOne(SHEET.MEMBERS, 'member_id', memberId);
+      if (!m) fail_('NOT_FOUND', 'ไม่พบข้อมูลลูกค้า');
+      var balance = round2_(num_(m.account_balance) + amount);
+      Db.insert(SHEET.LEDGER, {
+        entry_id: newId_('LED'), member_id: m.member_id, order_id: ref.order_id || '', pickup_id: ref.pickup_id || '',
+        entry_type: type, amount: amount, balance_after: balance, method: ref.method || '',
+        note: str_(ref.note, 300), created_by: actorId || 'SYSTEM', created_at: nowStr_()
+      });
+      Db.update(SHEET.MEMBERS, 'member_id', m.member_id, { account_balance: balance, updated_at: nowStr_() });
+      return balance;
+    });
+  },
+
+  ledger: function (memberId, limit) {
+    var orderBy = Db.indexBy(SHEET.ORDERS, 'order_id');
+    return Db.where(SHEET.LEDGER, function (e) { return String(e.member_id) === String(memberId); })
+      .slice(-(limit || 200)).reverse().map(function (e) {
+        return {
+          entry_type: e.entry_type, amount: num_(e.amount), balance_after: num_(e.balance_after), method: e.method || '',
+          note: e.note || '', created_at: e.created_at, tracking_code: e.order_id && orderBy[e.order_id] ? orderBy[e.order_id].tracking_code : ''
+        };
+      });
+  }
+};
+
+
 /* ===================== gas/NotificationService.gs ===================== */
 /**
  * ============================================================================
@@ -4312,9 +4987,11 @@ var Notify = {
     return '🪨 บัตรคิวรับหิน W PAT\n' +
       'ออเดอร์ ' + order.tracking_code + '\n' +
       'รายการ: ' + itemsText_(order.order_id) + '\n' +
-      'ทะเบียนรถ: ' + (order.truck_plate || '-') + '\n' +
+      (Trips.count(order) > 1 ? 'เที่ยวรถ: ' : 'ทะเบียนรถ: ') + (Trips.truckText(order) || '-') + '\n' +
       'นัดรับ: ' + thaiDate_(order.scheduled_date) + ' ' + (order.scheduled_time_slot || '') + '\n' +
-      'สถานที่: ' + (quarry.name || '-') + '\n\n' +
+      'สถานที่: ' + (quarry.name || '-') + '\n' +
+      (isReleased_(order.order_status) && Money.terms(order) === PAY_TERMS.ON_PICKUP && Money.state(order).outstanding > 0
+        ? 'การชำระเงิน: จ่ายที่โรงโม่เมื่อรับหิน (คิดตามน้ำหนักจริง)\n' : '') + '\n' +
       'เปิดบัตรคิว + แผนที่นำทาง 👉 ' + Urls.pickup(order.tracking_code, order.driver_pass_key);
   },
 
@@ -4329,7 +5006,12 @@ var Notify = {
     var track = Urls.track(code);
     var docs = Docs.activeDocs(order.order_id);
     var quarry = Db.findOne(SHEET.QUARRIES, 'quarry_id', order.quarry_id) || {};
-    var pickup = Db.findOne(SHEET.PICKUPS, 'order_id', order.order_id) || {};
+    // เที่ยวรถ: ออเดอร์หลายเที่ยวแสดงรถทุกคัน และสรุปน้ำหนักรวมเมื่อครบทุกเที่ยว
+    var tripRows = Trips.rows(order.order_id);
+    var multiTrip = Trips.count(order) > 1;
+    var pickup = tripRows[0] || {};
+    var truckKey = multiTrip ? 'เที่ยวรถ' : 'ทะเบียนรถ';
+    var truckTxt = Trips.truckText(order);
     var itemsTxt = itemsText_(order.order_id);
     var schedule = thaiDate_(order.scheduled_date) + (order.scheduled_time_slot ? ' ' + order.scheduled_time_slot + ' น.' : '');
     var trackBtn = { label: 'ติดตามสถานะออเดอร์', uri: track };
@@ -4341,7 +5023,7 @@ var Notify = {
     if (kind === 'STATUS') {
       var map = {
         SUBMITTED: 'SUBMITTED', CONFIRMED: 'CONFIRMED', SLIP_UPLOADED: 'SLIP_WAIT', PAID_RECEIPT: 'SLIP_WAIT',
-        PICKUP_ISSUED: 'DOCS_ISSUED', AT_QUARRY_LOADING: 'AT_QUARRY', OUT_FOR_DELIVERY: 'OUT_FOR_DELIVERY',
+        PICKUP_ISSUED: Money.payLater(order) ? 'RELEASED' : 'DOCS_ISSUED', AT_QUARRY_LOADING: 'AT_QUARRY', OUT_FOR_DELIVERY: 'OUT_FOR_DELIVERY',
         COMPLETED: order.delivery_type === DELIVERY.STORE_DELIVERY ? 'DELIVERED' : 'COMPLETED', CANCELLED: 'CANCELLED'
       };
       kind = map[order.order_status] || 'SUBMITTED';
@@ -4352,7 +5034,7 @@ var Notify = {
         o = {
           badge: 'รับคำสั่งซื้อแล้ว', title: 'ได้รับคำสั่งซื้อ ' + code,
           subtitle: 'ขอบคุณที่สั่งซื้อครับ แอดมินกำลังตรวจสอบและจะยืนยันยอดชำระให้เร็วที่สุด',
-          rows: [['รายการ', itemsTxt], ['นัดรับ', schedule], ['ทะเบียนรถ', order.truck_plate], ['ยอดโดยประมาณ', money_(order.total_amount) + ' บาท', true]],
+          rows: [['รายการ', itemsTxt], ['นัดรับ', schedule], [truckKey, truckTxt], ['ยอดโดยประมาณ', money_(order.total_amount) + ' บาท', true]],
           buttons: [{ label: 'ติดตามสถานะออเดอร์', uri: track, primary: true }]
         };
         break;
@@ -4400,24 +5082,51 @@ var Notify = {
           subtitle: kind === 'DOCS_ISSUED'
             ? 'ออเดอร์ ' + code + ' พร้อมเข้ารับหิน กดแชร์ลิงก์บัตรคิวให้คนขับรถได้เลย (คนขับจะไม่เห็นราคา)'
             : 'อย่าลืมแชร์ลิงก์บัตรคิวให้คนขับรถก่อนออกเดินทาง',
-          rows: [['รายการ', itemsTxt], ['นัดรับ', schedule], ['ทะเบียนรถ', order.truck_plate], ['สถานที่รับ', quarry.name]],
+          rows: [['รายการ', itemsTxt], ['นัดรับ', schedule], [truckKey, truckTxt], ['สถานที่รับ', quarry.name]],
           buttons: [
             shareBtn ? { label: shareBtn.label, uri: shareBtn.uri, primary: true } : null,
             receiptBtn, pickupBtn, trackBtn
           ]
         };
         break;
+      case 'RELEASED':
+        // จ่ายที่โรงโม่ / ตัดเงินฝาก: ยืนยันแล้วเข้ารับหินได้เลย ยังไม่ต้องโอนเงิน
+        var acct = Money.terms(order) === PAY_TERMS.ACCOUNT;
+        o = {
+          badge: 'ยืนยันออเดอร์แล้ว', title: 'พร้อมเข้ารับหิน ออเดอร์ ' + code,
+          subtitle: acct ? 'ค่าหินตัดจากเงินฝาก/เครดิตของคุณตามน้ำหนักที่ชั่งได้จริง — แชร์ลิงก์บัตรคิวให้คนขับรถได้เลย'
+            : 'ชำระเงินที่โรงโม่เมื่อรับหิน (เงินสดหรือโอน) คิดตามน้ำหนักที่ชั่งได้จริง — แชร์ลิงก์บัตรคิวให้คนขับรถได้เลย',
+          rows: [['รายการ', itemsTxt], ['นัดรับ', schedule], [truckKey, truckTxt], ['สถานที่รับ', quarry.name],
+            acct ? ['การชำระเงิน', 'ตัดจากเงินฝาก/เครดิต'] : ['ยอดโดยประมาณ', money_(order.total_amount) + ' บาท', true]],
+          buttons: [
+            shareBtn ? { label: shareBtn.label, uri: shareBtn.uri, primary: true } : null,
+            pickupBtn, trackBtn
+          ]
+        };
+        break;
+      case 'PAYMENT_RECEIVED':
+        o = {
+          badge: 'ได้รับชำระเงิน', title: 'ได้รับเงิน ' + money_(extra.amount) + ' บาท',
+          subtitle: 'ออเดอร์ ' + code + ' — ขอบคุณครับ',
+          rows: [['จำนวนที่รับ', money_(extra.amount) + ' บาท', true],
+            ['ยอดค้างชำระ', num_(extra.outstanding) > 0 ? money_(extra.outstanding) + ' บาท' : 'ไม่มี (ชำระครบแล้ว)']],
+          buttons: [extra.receipt_url ? { label: 'เปิดใบเสร็จ PDF', uri: extra.receipt_url, primary: true } : null, trackBtn]
+        };
+        break;
       case 'EN_ROUTE':
         o = {
           badge: 'คนขับกำลังเดินทาง', title: 'รถกำลังเดินทางไปโรงโม่',
-          subtitle: 'ออเดอร์ ' + code, rows: [['ทะเบียนรถ', order.truck_plate], ['สถานที่รับ', quarry.name]], buttons: [trackBtn]
+          subtitle: 'ออเดอร์ ' + code + (extra.trip_label ? ' • ' + extra.trip_label : ''),
+          rows: [['ทะเบียนรถ', extra.truck_plate || order.truck_plate], ['สถานที่รับ', quarry.name]], buttons: [trackBtn]
         };
         break;
       case 'AT_QUARRY':
+        // รถคันที่อยู่ในโรงโม่ตอนนี้ (ออเดอร์หลายเที่ยวอาจไม่ใช่เที่ยวแรกในแผน)
+        var inside = tripRows.filter(function (r) { return r.pickup_status === 'AT_QUARRY' || r.pickup_status === 'LOADING'; })[0] || pickup;
         o = {
           badge: 'รถเข้าโรงโม่แล้ว', title: 'รถเข้าลานโรงโม่ / กำลังตักหิน',
-          subtitle: 'ออเดอร์ ' + code,
-          rows: [['ทะเบียนรถ', order.truck_plate], ['สถานที่', quarry.name], ['เวลาเข้า', pickup.arrived_at ? thaiDate_(pickup.arrived_at, true) : '']],
+          subtitle: 'ออเดอร์ ' + code + (multiTrip ? ' • รถคันแรกจาก ' + tripRows.length + ' เที่ยว' : ''),
+          rows: [['ทะเบียนรถ', inside.truck_plate || order.truck_plate], ['สถานที่', quarry.name], ['เวลาเข้า', inside.arrived_at ? thaiDate_(inside.arrived_at, true) : '']],
           buttons: [trackBtn]
         };
         break;
@@ -4425,9 +5134,13 @@ var Notify = {
         o = {
           badge: 'รับหินเรียบร้อย', title: 'รับหินเสร็จสิ้น ออเดอร์ ' + code,
           subtitle: 'ขอบคุณที่ใช้บริการ W PAT ครับ 🙏',
-          rows: [['รายการ', itemsTxt], ['น้ำหนักสุทธิ', pickup.weighbridge_weight !== '' && pickup.weighbridge_weight !== undefined ? qty_(pickup.weighbridge_weight) + ' ตัน' : '', true], ['ทะเบียนรถ', order.truck_plate]],
-          hero: pickup.weighbridge_drive_id ? Urls.driveImage(pickup.weighbridge_drive_id) : '',
-          buttons: [
+          rows: multiTrip
+            ? [['รายการ', itemsTxt], ['น้ำหนักสุทธิรวม', Trips.netTotal(order.order_id) !== '' ? qty_(Trips.netTotal(order.order_id)) + ' ตัน (' + tripRows.length + ' เที่ยว)' : '', true], [truckKey, truckTxt]]
+            : [['รายการ', itemsTxt], ['น้ำหนักสุทธิ', pickup.weighbridge_weight !== '' && pickup.weighbridge_weight !== undefined ? qty_(pickup.weighbridge_weight) + ' ตัน' : '', true], ['ทะเบียนรถ', order.truck_plate]],
+          hero: (!multiTrip && pickup.weighbridge_drive_id) ? Urls.driveImage(pickup.weighbridge_drive_id) : '',
+          buttons: multiTrip ? [
+            { label: 'ดูน้ำหนักและใบส่งสินค้าทุกเที่ยว', uri: track, primary: true }, receiptBtn
+          ] : [
             pickup.weighbridge_url ? { label: 'ดูรูปใบชั่งน้ำหนัก', uri: pickup.weighbridge_url, primary: true } : null,
             docs.DELIVERY_NOTE ? { label: 'เปิดใบส่งสินค้า PDF', uri: docs.DELIVERY_NOTE.drive_pdf_url } : null,
             receiptBtn, trackBtn
@@ -4564,8 +5277,24 @@ function itemsTextOf_(items) {
   return items.map(function (it) { return it.product_name + ' ' + qty_(it.quantity) + ' ' + it.unit; }).join(', ');
 }
 
+/** ร้านอนุญาตให้ออกใบกำกับภาษีอย่างย่อหรือไม่ (ไม่มีแถวตั้งค่า = อนุญาต) */
+function abbrTaxInvoiceAllowed_() {
+  return isTrue_(Settings.get('ALLOW_ABBREVIATED_TAX_INVOICE', 'TRUE'));
+}
+
 function itemsText_(orderId) {
   return itemsTextOf_(orderItems_(orderId));
+}
+
+/** ป้ายสถานะออเดอร์ — ออเดอร์หลายเที่ยวที่กำลังทยอยรับ บอกจำนวนเที่ยวที่เสร็จแล้ว */
+function orderStatusLabel_(order, trips) {
+  if (trips && trips.length > 1 && order.order_status === STATUS.AT_QUARRY_LOADING) {
+    var done = trips.filter(function (t) { return TRIP_DONE.indexOf(t.status) >= 0; }).length;
+    return 'กำลังทยอยรับหิน (เสร็จ ' + done + '/' + trips.length + ' เที่ยว)';
+  }
+  // จ่ายที่โรงโม่ / ตัดเงินฝาก: ปล่อยคิวโดยยังไม่ออกใบเสร็จ → ห้ามบอกลูกค้าว่าออกใบเสร็จแล้ว
+  if (order.order_status === STATUS.PICKUP_ISSUED && Money.payLater(order)) return 'ออกใบสั่งของแล้ว พร้อมรับหิน';
+  return STATUS_LABEL[order.order_status] || order.order_status;
 }
 
 var OrderSvc = {
@@ -4660,6 +5389,19 @@ var OrderSvc = {
       deliveryFee = this.deliveryFee(quarry, latLng);
     }
     var truckPlate = str_(p.truck_plate, 30);
+    var driverName = str_(p.driver_name, 80);
+    var driverPhone = normalizePhone_(p.driver_phone);
+    // แผนเที่ยวรถ (ออเดอร์เดียวหลายคัน/หลายเที่ยว) — ไม่ส่งมา หรือมีเที่ยวเดียว = เที่ยวเดียวทั้งออเดอร์เหมือนเดิม
+    var tripPlan = [];
+    if (deliveryType === DELIVERY.SELF_PICKUP && isArray_(p.trips) && p.trips.length) {
+      tripPlan = Trips.normalizePlan(p.trips, lines.map(function (ln) {
+        return { product_id: ln.product_id, product_name: ln.product_name, unit: ln.unit, quantity: ln.quantity };
+      }), { truck_plate: truckPlate, driver_name: driverName, driver_phone: driverPhone }, true).trips;
+      truckPlate = tripPlan[0].truck_plate;   // รถหลักของออเดอร์ = รถของเที่ยวแรก
+      driverName = tripPlan[0].driver_name;
+      driverPhone = tripPlan[0].driver_phone;
+      if (tripPlan.length < 2) tripPlan = [];
+    }
     if (deliveryType === DELIVERY.SELF_PICKUP && !truckPlate) fail_('BAD_INPUT', 'กรุณากรอกทะเบียนรถที่จะเข้ารับหิน');
 
     // วันเวลานัด
@@ -4686,6 +5428,14 @@ var OrderSvc = {
     if (buyerType === 'COMPANY' && taxId.length !== 13) fail_('BAD_INPUT', 'เลขประจำตัวผู้เสียภาษีต้องมี 13 หลัก');
     if (buyerType === 'PERSON' && taxId && !validThaiId_(taxId)) fail_('BAD_INPUT', 'เลขประจำตัวประชาชนไม่ถูกต้อง กรุณาตรวจสอบ หรือเว้นว่างไว้ได้');
     if (p.tax_buyer_type && buyerType && !billingAddress) fail_('BAD_INPUT', 'กรุณากรอกที่อยู่สำหรับออกใบกำกับภาษี');
+    // ไม่ระบุผู้ซื้อ = ใบกำกับภาษีอย่างย่อ (ร้านปิดตัวเลือกนี้ได้ ถ้าไม่เข้าข่ายกิจการค้าปลีกตามมาตรา 86/6)
+    if (!buyerType && !abbrTaxInvoiceAllowed_()) fail_('BAD_INPUT', 'ร้านออกเฉพาะใบกำกับภาษีเต็มรูป กรุณากรอกชื่อและที่อยู่ของผู้ซื้อ');
+    /* เงื่อนไขการชำระเงิน (ดู MoneyService.gs) — ไม่ส่งมา = โอนก่อนเข้ารับหิน (หน้าเว็บรุ่นเก่า)
+     *   ตัดจากเงินฝาก/เครดิต ใช้ได้เฉพาะสมาชิกที่ล็อกอินและแอดมินเปิดบัญชีให้ (กันคนอื่นใช้เบอร์โทรสั่งในนามบัญชีของลูกค้า) */
+    var payTerms = PAY_TERMS[String(p.payment_terms || '')] || PAY_TERMS.BEFORE;
+    if (payTerms === PAY_TERMS.ON_PICKUP && !Settings.flag('ALLOW_PAY_ON_PICKUP')) fail_('FEATURE_DISABLED', 'ร้านยังไม่เปิดให้จ่ายที่โรงโม่ กรุณาเลือกโอนก่อนเข้ารับหิน');
+    if (payTerms === PAY_TERMS.ON_PICKUP && deliveryType === DELIVERY.STORE_DELIVERY) payTerms = PAY_TERMS.BEFORE;
+    if (payTerms === PAY_TERMS.ACCOUNT && !Account.enabled(member)) fail_('BAD_INPUT', 'บัญชีนี้ยังไม่ได้เปิดใช้เงินฝาก/เครดิต กรุณาเลือกวิธีชำระเงินอื่น หรือติดต่อแอดมิน');
     var totals = calcTotals_(subtotal, deliveryFee, 0);
 
     var order = withLock_(function () {
@@ -4700,14 +5450,16 @@ var OrderSvc = {
         notify_line_user_id: lineId, customer_name: name, company_name: str_(p.company_name, 160),
         tax_id: taxId, phone: phone, delivery_type: deliveryType, delivery_address: deliveryAddress,
         delivery_lat_lng: latLng, assigned_driver_id: '', quarry_id: quarryId, truck_plate: truckPlate,
-        driver_name: str_(p.driver_name, 80), driver_phone: normalizePhone_(p.driver_phone),
+        driver_name: driverName, driver_phone: driverPhone,
         scheduled_date: date, scheduled_time_slot: slot, subtotal: round2_(subtotal),
         delivery_fee: deliveryFee, discount: 0, total_amount: totals.total_amount,
         payment_status: 'UNPAID', order_status: STATUS.DRAFT, last_trigger_event: '', admin_notes: '',
         is_deleted: 'FALSE', created_at: nowStr_(), updated_at: nowStr_(),
         customer_note: str_(p.customer_note, 500), billing_address: billingAddress,
         vat_amount: totals.vat_amount, tax_branch: buyerType === 'COMPANY' ? (str_(p.tax_branch, 60) || 'สำนักงานใหญ่') : '',
-        price_tier: tier, tax_buyer_type: buyerType
+        price_tier: tier, tax_buyer_type: buyerType,
+        trips_json: tripPlan.length ? Trips.toPlanJson(tripPlan) : '', trip_count: tripPlan.length || 1,
+        payment_terms: payTerms, paid_amount: 0, charged_amount: 0
       });
       lines.forEach(function (ln) {
         ln.item_id = newId_('ITM');
@@ -4726,6 +5478,8 @@ var OrderSvc = {
       tracking_url: Urls.track(order.tracking_code),
       order_status: result.to,
       total_amount: totals.total_amount,
+      trip_count: tripPlan.length || 1,
+      payment_terms: payTerms,
       line_notified: !!lineId
     };
   },
@@ -4735,7 +5489,13 @@ var OrderSvc = {
    * ---------------------------------------------------------------------- */
   steps: function (order, hist) {
     var delivery = order.delivery_type === DELIVERY.STORE_DELIVERY;
-    var flow = [
+    var later = Money.payLater(order);   // จ่ายที่โรงโม่ / ตัดเงินฝาก: ยืนยันแล้วปล่อยคิวเลย ไม่มีขั้นแนบสลิป
+    var flow = later ? [
+      ['SUBMITTED', 'ส่งคำสั่งซื้อ'],
+      ['CONFIRMED', 'ยืนยันออเดอร์'],
+      ['PICKUP_ISSUED', 'ออกใบสั่งของ พร้อมรับหิน'],
+      ['AT_QUARRY_LOADING', 'รถเข้าโรงโม่ / ตักหิน']
+    ] : [
       ['SUBMITTED', 'ส่งคำสั่งซื้อ'],
       ['CONFIRMED', 'ยืนยันออเดอร์'],
       ['SLIP_UPLOADED', 'แนบสลิปชำระเงิน'],
@@ -4755,8 +5515,8 @@ var OrderSvc = {
     if (status === STATUS.CANCELLED) {
       keys.forEach(function (k, i) { if (at[k]) reached = Math.max(reached, i); });
       if (!at.SLIP_UPLOADED && reached > 1) reached = Math.max(reached, 1);
-    } else if (status === STATUS.PAID_RECEIPT) {
-      reached = keys.indexOf('SLIP_UPLOADED');
+    } else if (status === STATUS.PAID_RECEIPT || (later && status === STATUS.SLIP_UPLOADED)) {
+      reached = later ? keys.indexOf('CONFIRMED') : keys.indexOf('SLIP_UPLOADED');
     } else {
       reached = keys.indexOf(status);
     }
@@ -4793,18 +5553,74 @@ var OrderSvc = {
     });
   },
 
+  /**
+   * รายการเอกสารจากเอกสารที่ยังใช้งานทั้งหมดของออเดอร์ — ใบส่งสินค้าออกรายเที่ยวจึงมีได้หลายใบ
+   * tripNoByRef: { pickup_id: เลขเที่ยว } (ส่งมาเฉพาะออเดอร์หลายเที่ยว เพื่อเติมคำว่า "เที่ยว N" ที่ชื่อเอกสาร)
+   */
+  docListOf: function (list, types, tripNoByRef) {
+    var out = [];
+    types.forEach(function (t) {
+      var same = list.filter(function (d) { return d.doc_type === t; }).map(function (d) {
+        var no = (tripNoByRef && d.ref_id) ? (tripNoByRef[String(d.ref_id)] || 0) : 0;
+        return {
+          doc_type: t, label: DOC_LABEL[t] + (no ? ' เที่ยว ' + no : ''), doc_number: d.doc_number,
+          url: d.drive_pdf_url, issued_at: d.issued_at, trip_no: no || ''
+        };
+      });
+      if (t !== 'DELIVERY_NOTE' && same.length > 1) same = [same[same.length - 1]];
+      same.sort(function (a, b) { return num_(a.trip_no) - num_(b.trip_no); });
+      out = out.concat(same);
+    });
+    return out;
+  },
+
+  /** ข้อมูลเที่ยวรถ 1 เที่ยวสำหรับลูกค้า (แผน + สถานะ + น้ำหนักจริง + ใบส่งสินค้า) */
+  tripPublic: function (t, orderItems, noteByRef, driverUrl) {
+    var r = t.row || {};
+    var note = noteByRef ? noteByRef[String(t.pickup_id)] : null;
+    return {
+      trip_no: t.trip_no, truck_plate: t.truck_plate, driver_name: t.driver_name, driver_phone: t.driver_phone,
+      product_name: t.product_name, planned_qty: t.planned_qty, unit: t.unit,
+      items_text: Trips.itemsText(t, orderItems),
+      status: t.status, status_label: TRIP_STATUS_LABEL[t.status] || t.status,
+      done: TRIP_DONE.indexOf(t.status) >= 0,
+      en_route_at: r.en_route_at || '', arrived_at: r.arrived_at || '', released_at: r.released_at || r.completed_at || '',
+      weight_in: hasValue_(r.weight_in) ? r.weight_in : '', weight_out: hasValue_(r.weight_out) ? r.weight_out : '',
+      weighbridge_weight: hasValue_(r.weighbridge_weight) ? r.weighbridge_weight : '',
+      weighbridge_url: r.weighbridge_url || '',
+      weighbridge_image: r.weighbridge_drive_id ? Urls.driveImage(r.weighbridge_drive_id) : '',
+      loading_photo_url: r.loading_photo_url || '',
+      // เงินของเที่ยวนี้ (ลูกค้า/แอดมินเห็น): ค่าหินตามน้ำหนักจริง + สถานะ PAID / DUE = รอเก็บเงิน / ACCOUNT = ตัดเงินฝาก
+      charge_amount: hasValue_(r.charge_amount) ? num_(r.charge_amount) : '',
+      pay_status: r.pay_status || '', pay_due: num_(r.pay_due),
+      collected_amount: hasValue_(r.collected_amount) ? num_(r.collected_amount) : '',
+      collected_method: r.collected_method || '',
+      delivery_note: note ? { doc_number: note.doc_number, url: note.drive_pdf_url } : null,
+      pickup_url: (driverUrl && t.row) ? driverUrl + '&trip=' + t.trip_no : ''
+    };
+  },
+
   /* ------------------------------------------------------------------------
    * มุมมองลูกค้า (หน้า track.html)
    * ---------------------------------------------------------------------- */
   viewCustomer: function (order) {
+    var self = this;
     var hist = Db.where(SHEET.HISTORY, function (h) { return String(h.order_id) === String(order.order_id); });
-    var docs = Docs.activeDocs(order.order_id);
+    var docs = Docs.activeList(order.order_id);
     var quarry = Db.findOne(SHEET.QUARRIES, 'quarry_id', order.quarry_id);
-    var pickup = Db.findOne(SHEET.PICKUPS, 'order_id', order.order_id);
+    var trips = Trips.list(order);
+    var pickup = trips[0].row;
+    var orderItems = orderItems_(order.order_id);
+    var noteBy = {}, tripNoBy = {};
+    docs.forEach(function (d) { if (d.doc_type === 'DELIVERY_NOTE' && d.ref_id) noteBy[String(d.ref_id)] = d; });
+    trips.forEach(function (t) { if (t.pickup_id) tripNoBy[String(t.pickup_id)] = t.trip_no; });
     var lastPay = latestPayment_(order.order_id);
     var status = order.order_status;
     var totals = calcTotals_(order.subtotal, order.delivery_fee, order.discount);
-    var canUpload = status === STATUS.CONFIRMED || status === STATUS.SLIP_UPLOADED;
+    // เงิน: แนบสลิปได้ทุกเมื่อที่ยังมียอดต้องชำระ (ก่อนรับหิน, ระหว่างทยอยรับ, หรือจ่ายส่วนต่างหลังรับครบ) ยกเว้นลูกค้าเงินฝาก/เครดิต
+    var ms = Money.state(order);
+    var canUpload = ms.terms !== PAY_TERMS.ACCOUNT &&
+      (status === STATUS.CONFIRMED || status === STATUS.SLIP_UPLOADED || (isReleased_(status) && ms.outstanding > 0));
     var driverReady = !!order.driver_pass_key &&
       [STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING, STATUS.OUT_FOR_DELIVERY, STATUS.COMPLETED].indexOf(status) >= 0 &&
       order.delivery_type === DELIVERY.SELF_PICKUP;
@@ -4816,7 +5632,7 @@ var OrderSvc = {
       tracking_code: order.tracking_code,
       tracking_url: Urls.track(order.tracking_code),
       order_status: status,
-      status_label: STATUS_LABEL[status] || status,
+      status_label: orderStatusLabel_(order, trips),
       payment_status: order.payment_status,
       delivery_type: order.delivery_type,
       delivery_address: order.delivery_address,
@@ -4829,7 +5645,7 @@ var OrderSvc = {
       driver_name: order.driver_name,
       driver_phone: order.driver_phone,
       customer_note: order.customer_note,
-      items: orderItems_(order.order_id).map(function (it) {
+      items: orderItems.map(function (it) {
         return {
           product_name: it.product_name, size_spec: it.size_spec, quantity: num_(it.quantity), unit: it.unit,
           unit_price: num_(it.unit_price), line_total: num_(it.line_total)
@@ -4854,7 +5670,9 @@ var OrderSvc = {
         last_slip_status: lastPay ? lastPay.verify_status : '',
         reject_reason: lastPay && lastPay.verify_status === 'REJECTED' ? lastPay.reject_reason : ''
       },
-      documents: this.docList(docs, ['INVOICE', 'RECEIPT', 'PICKUP_ORDER', 'DELIVERY_NOTE']),
+      // เงื่อนไขการชำระ + ยอดตามน้ำหนักจริง + รับแล้ว/ค้างชำระ
+      money: Money.view(order, ms),
+      documents: this.docListOf(docs, ['INVOICE', 'RECEIPT', 'PICKUP_ORDER', 'DELIVERY_NOTE'], trips.length > 1 ? tripNoBy : null),
       driver_link: driverReady ? {
         url: Urls.pickup(order.tracking_code, order.driver_pass_key),
         share_text: Notify.driverShareText(order)
@@ -4869,6 +5687,13 @@ var OrderSvc = {
         pod_url: pickup.pod_url, pod_image: pickup.pod_drive_id ? Urls.driveImage(pickup.pod_drive_id) : '',
         receiver_name: pickup.receiver_name
       } : null,
+      // เที่ยวรถ: ออเดอร์เดียวหลายคัน/หลายเที่ยว (เที่ยวเดียว = 1 รายการ)
+      trip_count: trips.length,
+      trips_done: trips.filter(function (t) { return TRIP_DONE.indexOf(t.status) >= 0; }).length,
+      net_total: Trips.netTotal(order.order_id),
+      trips: trips.map(function (t) {
+        return self.tripPublic(t, orderItems, noteBy, driverReady ? Urls.pickup(order.tracking_code, order.driver_pass_key) : '');
+      }),
       line_linked: !!order.notify_line_user_id,
       created_at: order.created_at,
       updated_at: order.updated_at
@@ -4913,19 +5738,28 @@ var OrderSvc = {
     var docsBy = {};
     Db.all(SHEET.DOCUMENTS).forEach(function (d) {
       if (isTrue_(d.is_void)) return;
-      (docsBy[d.order_id] = docsBy[d.order_id] || {})[d.doc_type] = d;
+      (docsBy[d.order_id] = docsBy[d.order_id] || []).push(d);
     });
+    var pickupsBy = Db.groupBy(SHEET.PICKUPS, 'order_id');
     return orders.slice().sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); })
       .slice(0, limit || 200).map(function (o) {
+        var active = (pickupsBy[o.order_id] || []).filter(function (r) { return r.pickup_status !== 'CANCELLED'; });
+        var tripCount = active.length || Math.round(num_(o.trip_count)) || 1;
+        var tripNoBy = {};
+        active.forEach(function (r) { tripNoBy[String(r.pickup_id)] = tripNo_(r); });
         var driverReady = !!o.driver_pass_key && o.delivery_type === DELIVERY.SELF_PICKUP &&
           [STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING].indexOf(o.order_status) >= 0;
         return {
           tracking_code: o.tracking_code, created_at: o.created_at, order_status: o.order_status,
           status_label: STATUS_LABEL[o.order_status] || o.order_status, total_amount: num_(o.total_amount),
           scheduled_date: o.scheduled_date, scheduled_time_slot: o.scheduled_time_slot, truck_plate: o.truck_plate,
+          trip_count: tripCount,
+          trips_done: active.filter(function (r) { return TRIP_DONE.indexOf(r.pickup_status) >= 0; }).length,
+          payment_terms: Money.terms(o), payment_status: o.payment_status,
+          paid_amount: num_(o.paid_amount), charged_amount: num_(o.charged_amount),
           items_text: itemsTextOf_(itemsBy[o.order_id] || []),
           items: (itemsBy[o.order_id] || []).map(function (it) { return { product_id: it.product_id, quantity: num_(it.quantity) }; }),
-          documents: self.docList(docsBy[o.order_id] || {}, ['INVOICE', 'RECEIPT', 'PICKUP_ORDER', 'DELIVERY_NOTE']),
+          documents: self.docListOf(docsBy[o.order_id] || [], ['INVOICE', 'RECEIPT', 'PICKUP_ORDER', 'DELIVERY_NOTE'], tripCount > 1 ? tripNoBy : null),
           driver_link: driverReady ? { url: Urls.pickup(o.tracking_code, o.driver_pass_key), share_text: Notify.driverShareText(o) } : null
         };
       });
@@ -4934,57 +5768,89 @@ var OrderSvc = {
   /* ------------------------------------------------------------------------
    * มุมมองคนขับรถฝั่งลูกค้า (pickup.html) — ไม่มีข้อมูลราคา/การเงิน
    * ---------------------------------------------------------------------- */
-  viewPickupCard: function (order) {
+  /** เที่ยวรถที่บัตรคิวแสดง: ระบุเลขเที่ยวมา หรือเที่ยวถัดไปที่ยังรับไม่เสร็จ */
+  cardTrip: function (order, tripNo) {
+    var trips = Trips.list(order);
+    var no = Math.round(num_(tripNo));
+    var hit = no ? trips.filter(function (t) { return t.trip_no === no; })[0] : null;
+    if (!hit) hit = trips.filter(function (t) { return TRIP_DONE.indexOf(t.status) < 0; })[0] || trips[trips.length - 1];
+    return { trip: hit, trips: trips };
+  },
+
+  viewPickupCard: function (order, tripNo) {
     var quarry = Db.findOne(SHEET.QUARRIES, 'quarry_id', order.quarry_id);
-    var pickup = Db.findOne(SHEET.PICKUPS, 'order_id', order.order_id) || {};
+    var sel = this.cardTrip(order, tripNo);
+    var trip = sel.trip, trips = sel.trips;
+    var multi = trips.length > 1;
+    var pickup = trip.row || {};
     var doc = Docs.activeDoc(order.order_id, 'PICKUP_ORDER');
     var ps = pickup.pickup_status || 'SCHEDULED';
+    var items = orderItems_(order.order_id);
+    // ออเดอร์หลายเที่ยว: เที่ยวที่ยังไม่เข้าโรงโม่กดได้แม้ออเดอร์อยู่สถานะ "รถเข้าโรงโม่" แล้ว (จากรถคันก่อนหน้า)
+    var live = order.order_status === STATUS.PICKUP_ISSUED || (multi && order.order_status === STATUS.AT_QUARRY_LOADING);
+    var cardStatus = Trips.asOrderStatus(order, trip, multi);
+    // เงิน: คนขับต้องรู้ว่าเที่ยวนี้ต้องจ่ายที่โรงโม่หรือไม่ (เห็นตัวเลขเฉพาะเที่ยวที่ต้องจ่าย — ออเดอร์ที่ชำระแล้วไม่มีข้อมูลราคา)
+    var pays = Money.tripPays(order, trips, null, true);
     return {
       tracking_code: order.tracking_code,
-      qr_text: order.tracking_code,
-      order_status: order.order_status,
-      status_label: STATUS_LABEL[order.order_status] || order.order_status,
+      qr_text: multi ? order.tracking_code + '/' + trip.trip_no : order.tracking_code,
+      order_status: cardStatus,
+      status_label: STATUS_LABEL[cardStatus] || cardStatus,
       pickup_status: ps,
       customer_name: order.company_name || order.customer_name,
-      truck_plate: order.truck_plate,
-      driver_name: order.driver_name,
+      truck_plate: trip.truck_plate || order.truck_plate,
+      driver_name: multi ? trip.driver_name : (trip.driver_name || order.driver_name),
       scheduled_date: order.scheduled_date,
       scheduled_time_slot: order.scheduled_time_slot,
-      items: orderItems_(order.order_id).map(function (it) {
-        return { product_name: it.product_name, size_spec: it.size_spec, quantity: num_(it.quantity), unit: it.unit };
-      }),
+      items: Trips.itemsOf(trip, items),
       quarry: this.quarryPublic(quarry),
       pickup_order: doc ? { doc_number: doc.doc_number, url: doc.drive_pdf_url } : null,
-      can_en_route: order.order_status === STATUS.PICKUP_ISSUED && ps === 'SCHEDULED',
-      can_arrive: order.order_status === STATUS.PICKUP_ISSUED,
+      can_en_route: live && ps === 'SCHEDULED',
+      can_arrive: live && (ps === 'SCHEDULED' || ps === 'DRIVER_EN_ROUTE'),
       en_route_at: pickup.en_route_at || '',
       arrived_at: pickup.arrived_at || '',
       completed_at: pickup.released_at || pickup.completed_at || '',
-      weighbridge_weight: pickup.weighbridge_weight === undefined ? '' : pickup.weighbridge_weight
+      weighbridge_weight: pickup.weighbridge_weight === undefined ? '' : pickup.weighbridge_weight,
+      pay: pays[trip.trip_no] || null,
+      // เที่ยวรถ (ลิงก์เดียวใช้ได้ทุกเที่ยวของออเดอร์ — คนขับเลือกเที่ยว/คันของตัวเอง)
+      trip_no: trip.trip_no,
+      trip_count: trips.length,
+      trips: multi ? trips.map(function (t) {
+        return {
+          trip_no: t.trip_no, truck_plate: t.truck_plate, driver_name: t.driver_name, items_text: Trips.itemsText(t, items),
+          pickup_status: t.status, done: TRIP_DONE.indexOf(t.status) >= 0
+        };
+      }) : []
     };
   },
 
   /* ------------------------------------------------------------------------
    * มุมมองฝ่ายโรงโม่ (quarry.html) — เฉพาะคิวของโรงโม่ตัวเอง ไม่มีราคา/การเงิน
+   * 1 คิว = รถ 1 เที่ยว (ออเดอร์หลายเที่ยวจึงมีหลายคิว) — order_status ในคิวคือสถานะของ "เที่ยวนั้น"
    * ---------------------------------------------------------------------- */
-  viewQueue: function (order, pickup, items, doc) {
-    pickup = pickup || {};
+  viewQueue: function (order, trip, items, doc, tripCount, pay) {
+    trip = trip || Trips.list(order)[0];
+    var pickup = trip.row || {};
+    var count = tripCount || 1;
+    var multi = count > 1;
+    var tripItems = Trips.itemsOf(trip, items || []);
     return {
       order_id: order.order_id,
+      pickup_id: trip.pickup_id || '',
+      trip_no: trip.trip_no,
+      trip_count: count,
       tracking_code: order.tracking_code,
       customer_name: order.company_name || order.customer_name,
-      truck_plate: order.truck_plate,
-      driver_name: order.driver_name,
-      driver_phone: order.driver_phone,
+      truck_plate: trip.truck_plate || order.truck_plate,
+      driver_name: multi ? trip.driver_name : (trip.driver_name || order.driver_name),
+      driver_phone: multi ? trip.driver_phone : (trip.driver_phone || order.driver_phone),
       scheduled_date: order.scheduled_date,
       scheduled_time_slot: order.scheduled_time_slot,
       delivery_type: order.delivery_type,
-      order_status: order.order_status,
+      order_status: Trips.asOrderStatus(order, trip, multi),
       pickup_status: pickup.pickup_status || 'SCHEDULED',
-      items: (items || []).map(function (it) {
-        return { product_name: it.product_name, size_spec: it.size_spec, quantity: num_(it.quantity), unit: it.unit };
-      }),
-      items_text: itemsTextOf_(items || []),
+      items: tripItems,
+      items_text: tripItems.map(function (it) { return it.product_name + ' ' + qty_(it.quantity) + ' ' + it.unit; }).join(', '),
       en_route_at: pickup.en_route_at || '',
       arrived_at: pickup.arrived_at || '',
       released_at: pickup.released_at || pickup.completed_at || '',
@@ -4993,6 +5859,8 @@ var OrderSvc = {
       weighbridge_weight: pickup.weighbridge_weight === undefined ? '' : pickup.weighbridge_weight,
       weighbridge_url: pickup.weighbridge_url || '',
       quarry_notes: pickup.quarry_notes || '',
+      // เงินของเที่ยวนี้: ชำระแล้ว / ต้องเก็บจากคนขับ (มียอดเฉพาะเมื่อร้านให้โรงโม่เก็บเงิน) / ลูกค้าเงินฝาก ไม่ต้องเก็บ
+      pay: pay || null,
       dispatch: doc ? { doc_number: doc.doc_number, url: doc.drive_pdf_url } : null
     };
   },
@@ -5002,40 +5870,48 @@ var OrderSvc = {
     var today = todayStr_();
     var weekAgo = addDaysStr_(today, -7);
     var itemsBy = Db.groupBy(SHEET.ITEMS, 'order_id');
-    var pickupBy = Db.indexBy(SHEET.PICKUPS, 'order_id');
     var dispatchBy = {};
     Db.all(SHEET.DOCUMENTS).forEach(function (d) {
       if (d.doc_type === 'QUARRY_DISPATCH' && !isTrue_(d.is_void)) dispatchBy[d.order_id] = d;
     });
     var out = { today: [], upcoming: [], done: [] };
+    var collects = Money.quarryCollects();
     Db.where(SHEET.ORDERS, function (o) {
       return String(o.quarry_id) === String(quarryId) && !isTrue_(o.is_deleted) &&
         [STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING, STATUS.OUT_FOR_DELIVERY, STATUS.COMPLETED].indexOf(o.order_status) >= 0;
     }).forEach(function (o) {
-      var pk = pickupBy[o.order_id];
-      var v = self.viewQueue(o, pk, itemsBy[o.order_id], dispatchBy[o.order_id]);
-      if (o.order_status === STATUS.AT_QUARRY_LOADING) {
-        out.today.push(v);
-      } else if (o.order_status === STATUS.PICKUP_ISSUED) {
-        v.is_late = String(o.scheduled_date) < today;
-        (String(o.scheduled_date) <= today ? out.today : out.upcoming).push(v);
-      } else if (String(v.released_at).substring(0, 10) >= weekAgo) {
-        out.done.push(v);
-      }
+      var trips = Trips.list(o);
+      var pays = Money.tripPays(o, trips, null, collects);
+      trips.forEach(function (t) {
+        var v = self.viewQueue(o, t, itemsBy[o.order_id], dispatchBy[o.order_id], trips.length, pays[t.trip_no]);
+        // ชั่งออกแล้วแต่ยังไม่ได้เก็บเงิน → ค้างอยู่ในคิววันนี้จนกว่าจะกด "รับเงินแล้ว"
+        v.needs_collect = collects && !!v.pay && v.pay.mode === 'COLLECT' && v.pay.weighed === true;
+        if (v.needs_collect) {
+          out.today.push(v);
+        } else if (v.order_status === STATUS.AT_QUARRY_LOADING) {
+          out.today.push(v);
+        } else if (v.order_status === STATUS.PICKUP_ISSUED) {
+          v.is_late = String(o.scheduled_date) < today;
+          (String(o.scheduled_date) <= today ? out.today : out.upcoming).push(v);
+        } else if (String(v.released_at).substring(0, 10) >= weekAgo) {
+          out.done.push(v);
+        }
+      });
     });
     function bySchedule(a, b) {
-      return (String(a.scheduled_date) + String(a.scheduled_time_slot)).localeCompare(String(b.scheduled_date) + String(b.scheduled_time_slot));
+      return (String(a.scheduled_date) + String(a.scheduled_time_slot)).localeCompare(String(b.scheduled_date) + String(b.scheduled_time_slot)) ||
+        String(a.tracking_code).localeCompare(String(b.tracking_code)) || (num_(a.trip_no) - num_(b.trip_no));
     }
-    out.today.sort(function (a, b) {
-      var wa = a.order_status === STATUS.AT_QUARRY_LOADING ? 0 : 1, wb = b.order_status === STATUS.AT_QUARRY_LOADING ? 0 : 1;
-      return wa - wb || bySchedule(a, b);
-    });
+    function rank(v) { return v.needs_collect ? 0 : (v.order_status === STATUS.AT_QUARRY_LOADING ? 1 : 2); }
+    out.today.sort(function (a, b) { return rank(a) - rank(b) || bySchedule(a, b); });
     out.upcoming.sort(bySchedule);
     out.done.sort(function (a, b) { return String(b.released_at).localeCompare(String(a.released_at)); });
     out.summary = {
       date: today,
       waiting: out.today.filter(function (v) { return v.order_status === STATUS.PICKUP_ISSUED; }).length,
       loading: out.today.filter(function (v) { return v.order_status === STATUS.AT_QUARRY_LOADING; }).length,
+      collect: out.today.filter(function (v) { return v.needs_collect; }).length,
+      quarry_collects: collects,
       done_today: out.done.filter(function (v) { return String(v.released_at).substring(0, 10) === today; }).length,
       upcoming: out.upcoming.length
     };
@@ -5080,6 +5956,11 @@ var OrderSvc = {
       delivery_type: o.delivery_type, delivery_address: o.delivery_address, assigned_driver_id: o.assigned_driver_id,
       quarry_id: o.quarry_id, quarry_name: quarry ? quarry.name : '',
       truck_plate: o.truck_plate, driver_name: o.driver_name, driver_phone: o.driver_phone,
+      trip_count: Math.round(num_(o.trip_count)) || 1,
+      payment_terms: Money.terms(o), paid_amount: num_(o.paid_amount), charged_amount: num_(o.charged_amount),
+      // รับหินไปแล้วแต่เงินยังเข้าไม่ครบ (โดยประมาณจากยอดที่บันทึกไว้) — ใช้ติดป้าย "ค้างชำระ" ในคิวออเดอร์
+      unpaid_due: (Money.terms(o) !== PAY_TERMS.ACCOUNT && isReleased_(o.order_status) && num_(o.charged_amount) - num_(o.paid_amount) > 1)
+        ? round2_(num_(o.charged_amount) - num_(o.paid_amount)) : 0,
       scheduled_date: o.scheduled_date, scheduled_time_slot: o.scheduled_time_slot,
       subtotal: num_(o.subtotal), delivery_fee: num_(o.delivery_fee), discount: num_(o.discount),
       vat_amount: num_(o.vat_amount), total_amount: num_(o.total_amount),
@@ -5132,8 +6013,13 @@ var OrderSvc = {
 
   viewAdminFull: function (order) {
     var maps = this.adminMaps();
+    var self = this;
     var v = this.viewAdminLight(order, maps);
-    var pickup = Db.findOne(SHEET.PICKUPS, 'order_id', order.order_id);
+    var trips = Trips.list(order);
+    var pickup = trips[0].row;
+    var tripNoBy = {};
+    trips.forEach(function (t) { if (t.pickup_id) tripNoBy[String(t.pickup_id)] = t.trip_no; });
+    v.status_label = orderStatusLabel_(order, trips);
     v.tracking_url = Urls.track(order.tracking_code);
     v.driver_pass_url = order.driver_pass_key ? Urls.pickup(order.tracking_code, order.driver_pass_key) : '';
     v.billing_address = order.billing_address;
@@ -5153,13 +6039,17 @@ var OrderSvc = {
           payment_id: p.payment_id, amount_paid: num_(p.amount_paid), payment_method: p.payment_method,
           transfer_datetime: p.transfer_datetime, has_slip: !!p.slip_drive_file_id, slip_drive_url: p.slip_drive_url,
           verify_status: p.verify_status, verified_by: p.verified_by, verified_at: p.verified_at,
-          reject_reason: p.reject_reason, created_at: p.created_at
+          reject_reason: p.reject_reason, created_at: p.created_at,
+          source: p.source || '', note: p.note || '', trip_no: p.pickup_id ? (tripNoBy[String(p.pickup_id)] || '') : ''
         };
       }).reverse();
+    var noteBy = {};
     v.documents = Db.where(SHEET.DOCUMENTS, function (d) { return String(d.order_id) === String(order.order_id); })
       .map(function (d) {
+        var tripNo = (trips.length > 1 && d.ref_id) ? (tripNoBy[String(d.ref_id)] || 0) : 0;
+        if (d.doc_type === 'DELIVERY_NOTE' && d.ref_id && !isTrue_(d.is_void)) noteBy[String(d.ref_id)] = d;
         return {
-          doc_type: d.doc_type, label: DOC_LABEL[d.doc_type] || d.doc_type, doc_number: d.doc_number,
+          doc_type: d.doc_type, label: (DOC_LABEL[d.doc_type] || d.doc_type) + (tripNo ? ' เที่ยว ' + tripNo : ''), doc_number: d.doc_number,
           version: num_(d.version), url: d.drive_pdf_url, issued_at: d.issued_at, is_void: isTrue_(d.is_void),
           sent_to_customer_at: d.sent_to_customer_at, sent_to_quarry_at: d.sent_to_quarry_at
         };
@@ -5181,8 +6071,45 @@ var OrderSvc = {
       loading_photo_url: pickup.loading_photo_url, pod_url: pickup.pod_url, receiver_name: pickup.receiver_name,
       quarry_notes: pickup.quarry_notes
     } : null;
-    v.weight_variance = pickup && pickup.weighbridge_weight !== '' && pickup.weighbridge_weight !== undefined
-      ? weightVariance_(order, pickup.weighbridge_weight) : null;
+    // เที่ยวรถ: เที่ยวเดียวเทียบน้ำหนักทันที / หลายเที่ยวเทียบยอดรวมเมื่อครบทุกเที่ยว
+    var netTotal = Trips.netTotal(order.order_id);
+    var allDone = trips.every(function (t) { return TRIP_DONE.indexOf(t.status) >= 0; });
+    v.weight_variance = (netTotal !== '' && (trips.length < 2 || allDone)) ? weightVariance_(order, netTotal) : null;
+    v.trip_count = trips.length;
+    v.trips_done = trips.filter(function (t) { return TRIP_DONE.indexOf(t.status) >= 0; }).length;
+    v.net_total = netTotal;
+    var orderItems = maps.itemsBy[order.order_id] || [];
+    // ---- เงิน ----
+    var ms = Money.state(order);
+    var member = order.member_id ? maps.memberBy[order.member_id] : null;
+    v.money = Money.view(order, ms);
+    v.account = member ? Account.view(member) : null;
+    v.pay_rules = {
+      quarry_collects: Money.quarryCollects(),
+      can_record: [STATUS.CONFIRMED, STATUS.SLIP_UPLOADED, STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING, STATUS.OUT_FOR_DELIVERY, STATUS.COMPLETED].indexOf(order.order_status) >= 0 &&
+        ms.terms !== PAY_TERMS.ACCOUNT,
+      can_change_terms: [STATUS.SUBMITTED, STATUS.CONFIRMED, STATUS.SLIP_UPLOADED, STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING].indexOf(order.order_status) >= 0,
+      can_cancel: order.order_status === STATUS.PICKUP_ISSUED && ms.paid <= ms.tol && !trips.some(function (t) { return TRIP_LOCKED.indexOf(t.status) >= 0; })
+    };
+    v.trips = trips.map(function (t) {
+      var tv = self.tripPublic(t, orderItems, noteBy, order.driver_pass_key ? Urls.pickup(order.tracking_code, order.driver_pass_key) : '');
+      tv.pickup_id = t.pickup_id;
+      tv.product_id = t.product_id;
+      tv.capacity = t.capacity || '';
+      tv.locked = TRIP_LOCKED.indexOf(t.status) >= 0;
+      tv.quarry_notes = t.row ? (t.row.quarry_notes || '') : '';
+      return tv;
+    });
+    var tons = 0;
+    orderItems.forEach(function (it) { if (String(it.unit) === 'ตัน') tons += num_(it.quantity); });
+    v.trip_rules = {
+      capacity_default: Trips.defaultCapacity(), max_trips: Trips.maxPerOrder(),
+      can_edit: order.delivery_type === DELIVERY.SELF_PICKUP &&
+        [STATUS.SUBMITTED, STATUS.CONFIRMED, STATUS.SLIP_UPLOADED, STATUS.PAID_RECEIPT, STATUS.PICKUP_ISSUED, STATUS.AT_QUARRY_LOADING].indexOf(order.order_status) >= 0,
+      // สั่งเกินรถ 1 เที่ยวแต่ยังไม่ได้แบ่งเที่ยว → เตือนให้แอดมินช่วยจัด
+      needs_plan: order.delivery_type === DELIVERY.SELF_PICKUP && trips.length < 2 && tons > Trips.defaultCapacity() * 1.1 &&
+        [STATUS.COMPLETED, STATUS.CANCELLED].indexOf(order.order_status) < 0
+    };
     v.steps = this.steps(order, Db.where(SHEET.HISTORY, function (h) { return String(h.order_id) === String(order.order_id); }));
     return v;
   }
@@ -5367,8 +6294,17 @@ function seedSettings_() {
     // ---- การสั่งซื้อ ----
     ['TIME_SLOTS', '07:00-09:00,09:00-11:00,11:00-13:00,13:00-15:00,15:00-17:00', 'ORDER', 'ช่วงเวลานัดรับหิน (คั่นด้วย ,)'],
     ['ORDER_ADVANCE_DAYS_MAX', '14', 'ORDER', 'สั่งล่วงหน้าได้สูงสุดกี่วัน'],
+    ['DEFAULT_TRUCK_CAPACITY', '30', 'ORDER', 'ความจุรถตั้งต้น (ตัน/เที่ยว) ที่ระบบใช้ช่วยแบ่งเที่ยวรถ เมื่อยังไม่รู้ว่ารถคันนั้นบรรทุกได้กี่ตัน'],
+    ['MAX_TRIPS_PER_ORDER', '30', 'ORDER', 'จำนวนเที่ยวรถสูงสุดต่อ 1 ออเดอร์ (เกินกว่านี้ให้แยกออเดอร์)'],
     ['ISSUE_INVOICE_ON_CONFIRM', 'TRUE', 'ORDER', 'TRUE = ออก PDF ใบแจ้งหนี้/วางบิล เมื่อแอดมินยืนยันออเดอร์'],
+    ['ALLOW_ABBREVIATED_TAX_INVOICE', 'TRUE', 'ORDER', 'TRUE = ลูกค้าเลือกใบกำกับภาษีอย่างย่อได้ (ไม่ต้องกรอกชื่อ-ที่อยู่ผู้ซื้อ) | FALSE = ทุกออเดอร์ต้องเป็นใบกำกับภาษีเต็มรูป — ใบกำกับภาษีอย่างย่อออกได้เฉพาะกิจการค้าปลีก (มาตรา 86/6) ควรให้ผู้ทำบัญชียืนยัน'],
     ['ENABLE_GUEST_RECALL', 'TRUE', 'ORDER', 'TRUE = ลูกค้าที่ไม่ได้เป็นสมาชิกดึงข้อมูลและประวัติเดิมได้ด้วย เบอร์โทร + ทะเบียนรถที่เคยใช้ (หรือรหัสออเดอร์เดิม) | FALSE = ต้องสมัครสมาชิกเท่านั้น'],
+    ['ALLOW_PAY_ON_PICKUP', 'TRUE', 'PAYMENT', 'TRUE = ลูกค้าเลือก "จ่ายที่โรงโม่เมื่อรับหิน" ได้ (ปล่อยคิวหลังแอดมินยืนยัน เก็บเงินหลังชั่งหนัก) | FALSE = ต้องโอนก่อนเข้ารับหินเท่านั้น (แอดมินยังเปลี่ยนให้รายออเดอร์ได้)'],
+    ['DEFAULT_PAYMENT_TERMS', 'ON_PICKUP', 'PAYMENT', 'วิธีชำระเงินที่เลือกไว้ให้ในหน้าสั่งซื้อ: ON_PICKUP = จ่ายที่โรงโม่เมื่อรับหิน | BEFORE = โอนก่อนเข้ารับหิน'],
+    ['CHARGE_BY_ACTUAL_WEIGHT', 'TRUE', 'PAYMENT', 'TRUE = คิดค่าหินตามน้ำหนักสุทธิที่ชั่งได้จริงของแต่ละเที่ยว (สั่ง 30 ตัน ชั่งได้ 31.2 คิด 31.2) | FALSE = คิดตามจำนวนที่สั่ง'],
+    ['QUARRY_COLLECTS_PAYMENT', 'TRUE', 'PAYMENT', 'TRUE = หน้าโรงโม่แสดงยอดที่ต้องเก็บจากคนขับ และกด "รับเงินแล้ว" ได้ | FALSE = หน้าโรงโม่เห็นเพียงสถานะ ชำระแล้ว/ยังไม่ชำระ (ไม่เห็นตัวเลข) แอดมินเป็นผู้บันทึกรับเงิน'],
+    ['PAYMENT_TOLERANCE_BAHT', '1', 'PAYMENT', 'ส่วนต่างไม่เกินกี่บาทให้ถือว่าชำระครบ (ปัดเศษ)'],
+    ['PAYMENT_OVERDUE_HOURS', '2', 'PAYMENT', 'รถชั่งน้ำหนักออกไปแล้วยังไม่ได้รับเงินเกินกี่ชั่วโมง ให้แจ้งเตือนแอดมิน (วันละครั้งต่อออเดอร์)'],
     ['WEIGHT_VARIANCE_ALERT_PCT', '3', 'ORDER', 'แจ้งเตือนแอดมินเมื่อน้ำหนักสุทธิจริงต่างจากปริมาณที่สั่งเกินกี่ %'],
     // ---- CRM ----
     ['VIP_MIN_ORDERS', '10', 'CRM', 'จำนวนออเดอร์สะสมขั้นต่ำที่นับเป็น VIP'],
@@ -5588,9 +6524,13 @@ function healthCheck() {
  *    ON_SLIP_REJECTED         SLIP_UPLOADED → CONFIRMED
  *    ON_PAYMENT_APPROVED      SLIP_UPLOADED/CONFIRMED → PAID_RECEIPT
  *      └─ Chain: ON_DOCUMENTS_ISSUED   PAID_RECEIPT → PICKUP_ISSUED  (ใบเสร็จ + ใบสั่งของ + ใบแจ้งคิว)
- *    ON_DRIVER_EN_ROUTE       PICKUP_ISSUED (ไม่เปลี่ยนสถานะหลัก)
+ *    ON_QUEUE_RELEASED        CONFIRMED → PICKUP_ISSUED        (จ่ายที่โรงโม่ / ตัดเงินฝาก: ปล่อยคิวโดยยังไม่ชำระครบ)
+ *    เงินกับของแยกกัน: ออเดอร์ที่ปล่อยคิวแล้วยังแนบสลิป/รับเงินได้ทุกสถานะ โดยสถานะหลักไม่ถอยกลับ (ดู MoneyService.gs)
+ *    ON_DRIVER_EN_ROUTE       PICKUP_ISSUED / AT_QUARRY_LOADING (ไม่เปลี่ยนสถานะหลัก)
  *    ON_TRUCK_CHECKIN         PICKUP_ISSUED → AT_QUARRY_LOADING
  *    ON_WEIGHBRIDGE_DONE      AT_QUARRY_LOADING → COMPLETED | OUT_FOR_DELIVERY (ออกใบส่งสินค้า)
+ *                             ออเดอร์หลายเที่ยว: คงสถานะ AT_QUARRY_LOADING จนกว่าจะครบทุกเที่ยว (ดู TripService.gs)
+ *    ON_ALL_TRIPS_DONE        AT_QUARRY_LOADING → COMPLETED    (แอดมินยกเลิกเที่ยวที่เหลือ = ปิดงาน)
  *    ON_DELIVERY_POD_UPLOADED OUT_FOR_DELIVERY → COMPLETED     (อนาคต)
  *    ON_ORDER_CANCELLED       SUBMITTED/CONFIRMED/SLIP_UPLOADED → CANCELLED
  *
@@ -5603,15 +6543,18 @@ function healthCheck() {
 var TRIGGER_RULES = {
   ON_ORDER_SUBMIT: { from: ['DRAFT'], to: 'SUBMITTED' },
   ON_ADMIN_CONFIRM: { from: ['SUBMITTED'], to: 'CONFIRMED' },
-  ON_SLIP_UPLOADED: { from: ['CONFIRMED', 'SLIP_UPLOADED'], to: 'SLIP_UPLOADED' },
-  ON_SLIP_REJECTED: { from: ['SLIP_UPLOADED'], to: 'CONFIRMED' },
-  ON_PAYMENT_APPROVED: { from: ['SLIP_UPLOADED', 'CONFIRMED'], to: 'PAID_RECEIPT' },
+  // เงิน: ก่อนปล่อยคิวเปลี่ยนสถานะตามขั้นตอนเดิม / หลังปล่อยคิวแล้ว Handler คงสถานะเดิมไว้ (patch.__to)
+  ON_SLIP_UPLOADED: { from: ['CONFIRMED', 'SLIP_UPLOADED', 'PICKUP_ISSUED', 'AT_QUARRY_LOADING', 'OUT_FOR_DELIVERY', 'COMPLETED'], to: 'SLIP_UPLOADED' },
+  ON_SLIP_REJECTED: { from: ['SLIP_UPLOADED', 'PICKUP_ISSUED', 'AT_QUARRY_LOADING', 'OUT_FOR_DELIVERY', 'COMPLETED'], to: 'CONFIRMED' },
+  ON_PAYMENT_APPROVED: { from: ['SLIP_UPLOADED', 'CONFIRMED', 'PICKUP_ISSUED', 'AT_QUARRY_LOADING', 'OUT_FOR_DELIVERY', 'COMPLETED'], to: 'PAID_RECEIPT' },
   ON_DOCUMENTS_ISSUED: { from: ['PAID_RECEIPT'], to: 'PICKUP_ISSUED' },
-  ON_DRIVER_EN_ROUTE: { from: ['PICKUP_ISSUED'], to: 'PICKUP_ISSUED' },
+  ON_QUEUE_RELEASED: { from: ['CONFIRMED', 'SLIP_UPLOADED'], to: 'PICKUP_ISSUED' },
+  ON_DRIVER_EN_ROUTE: { from: ['PICKUP_ISSUED', 'AT_QUARRY_LOADING'], to: 'KEEP' },
   ON_TRUCK_CHECKIN: { from: ['PICKUP_ISSUED', 'AT_QUARRY_LOADING'], to: 'AT_QUARRY_LOADING' },
   ON_WEIGHBRIDGE_DONE: { from: ['AT_QUARRY_LOADING'], to: 'BY_DELIVERY_TYPE' },
+  ON_ALL_TRIPS_DONE: { from: ['AT_QUARRY_LOADING'], to: 'COMPLETED' },
   ON_DELIVERY_POD_UPLOADED: { from: ['OUT_FOR_DELIVERY'], to: 'COMPLETED' },
-  ON_ORDER_CANCELLED: { from: ['SUBMITTED', 'CONFIRMED', 'SLIP_UPLOADED'], to: 'CANCELLED' }
+  ON_ORDER_CANCELLED: { from: ['SUBMITTED', 'CONFIRMED', 'SLIP_UPLOADED', 'PICKUP_ISSUED'], to: 'CANCELLED' }
 };
 
 var SYSTEM_ACTOR = { role: 'SYSTEM', id: 'TRIGGER_ENGINE' };
@@ -5641,10 +6584,12 @@ var TriggerEngine = {
       TriggerEngine._assertFrom(rule, order.order_status);
       var from = order.order_status;
       var to = rule.to;
+      if (to === 'KEEP') to = from;
       if (to === 'BY_DELIVERY_TYPE') {
         to = order.delivery_type === DELIVERY.STORE_DELIVERY ? STATUS.OUT_FOR_DELIVERY : STATUS.COMPLETED;
       }
       var patch = (handler.apply ? handler.apply(order, ctx, prep) : null) || {};
+      if (patch.__to) { to = patch.__to; delete patch.__to; }   // Handler กำหนดสถานะปลายทางเอง (เช่น ยังเหลือเที่ยวรถ)
       patch.order_status = to;
       patch.last_trigger_event = event;
       patch.updated_at = nowStr_();
@@ -5696,16 +6641,24 @@ var TriggerEngine = {
    */
   issueDocumentsAndRelease: function (order, actor) {
     actor = actor || SYSTEM_ACTOR;
-    ensurePickupRow_(order);
-    Docs.issue(order, 'RECEIPT', actor.id);
+    Trips.ensureRows(order);   // สร้างคิวโรงโม่ เที่ยวละ 1 แถว
+    // ใบเสร็จทั้งออเดอร์ออกเฉพาะแบบ "โอนก่อนรับหิน" ที่ชำระครบในครั้งเดียว — เงินที่รับเป็นงวด/เก็บหน้าโรงโม่ มีใบเสร็จของเงินแต่ละก้อนอยู่แล้ว
+    var approved = Db.where(SHEET.PAYMENTS, function (p) { return String(p.order_id) === String(order.order_id) && p.verify_status === 'APPROVED'; });
+    if (!Money.payLater(order)) {
+      if (approved.length > 1) Docs.issue(order, 'RECEIPT', actor.id, { payment_id: approved[approved.length - 1].payment_id });
+      else Docs.issue(order, 'RECEIPT', actor.id);
+    }
     Docs.issue(order, 'PICKUP_ORDER', actor.id);
     Docs.issue(order, 'QUARRY_DISPATCH', actor.id);
     var fresh = Db.findOne(SHEET.ORDERS, 'order_id', order.order_id);
+    if (Money.payLater(fresh) && (fresh.order_status === STATUS.CONFIRMED || fresh.order_status === STATUS.SLIP_UPLOADED)) {
+      return this.fire('ON_QUEUE_RELEASED', order.order_id, { actor: SYSTEM_ACTOR, note: 'ปล่อยคิว: ' + PAY_TERMS_LABEL[Money.terms(fresh)] });
+    }
     if (fresh.order_status === STATUS.PAID_RECEIPT) {
       return this.fire('ON_DOCUMENTS_ISSUED', order.order_id, { actor: SYSTEM_ACTOR, note: 'Chain Trigger: ออกเอกสารครบชุด' });
     }
     // กรณีออกเอกสารใหม่หลังปล่อยคิวแล้ว → แจ้งลูกค้าอีกครั้งพร้อมเอกสารฉบับใหม่
-    var ok = Notify.customer(fresh, 'DOCS_ISSUED');
+    var ok = Notify.customer(fresh, Money.payLater(fresh) ? 'RELEASED' : 'DOCS_ISSUED');
     this.log(fresh, 'ON_DOCUMENTS_REISSUED', 'ออกเอกสารชุดใหม่ (ฉบับเดิมถูกยกเลิก)', ok, actor);
     return { event: 'ON_DOCUMENTS_REISSUED', order_id: order.order_id, order_status: fresh.order_status };
   }
@@ -5729,6 +6682,7 @@ var TriggerHandlers = {
         'ลูกค้า: ' + (order.company_name || order.customer_name) + ' (' + order.phone + ')',
         'รายการ: ' + itemsText_(order.order_id),
         'นัดรับ: ' + thaiDate_(order.scheduled_date) + ' ' + (order.scheduled_time_slot || ''),
+        tripAdminLine_(order),
         'ยอดรวม: ' + money_(order.total_amount) + ' บาท',
         '→ เข้าไปกด "ยืนยันรับคำสั่งซื้อ"'
       ], adminOrderUrl_(order), { badge: 'ออเดอร์ใหม่', icon: '🆕', button: 'เปิดออเดอร์นี้' });
@@ -5741,6 +6695,13 @@ var TriggerHandlers = {
     apply: function (order, ctx) {
       var adj = ctx.adjust || {};
       var patch = { payment_status: 'AWAITING_PAYMENT' };
+      // แอดมินเปลี่ยนเงื่อนไขการชำระได้ตอนยืนยัน (เช่น ลูกค้าขอจ่ายที่โรงโม่ หรือให้ตัดจากเงินฝาก)
+      var terms = Money.terms(order);
+      if (adj.payment_terms !== undefined && adj.payment_terms !== '') {
+        terms = Money.assertTerms(adj.payment_terms, order, order.member_id ? Db.findOne(SHEET.MEMBERS, 'member_id', order.member_id) : null);
+        patch.payment_terms = terms;
+      }
+      if (terms !== PAY_TERMS.BEFORE) patch.payment_status = 'UNPAID';
       var deliveryFee = adj.delivery_fee !== undefined ? Math.max(num_(adj.delivery_fee), 0) : num_(order.delivery_fee);
       var discount = adj.discount !== undefined ? Math.max(num_(adj.discount), 0) : num_(order.discount);
       if (discount > num_(order.subtotal) + deliveryFee) fail_('BAD_INPUT', 'ส่วนลดมากกว่ายอดสินค้า');
@@ -5751,16 +6712,24 @@ var TriggerHandlers = {
       patch.total_amount = totals.total_amount;
       if (adj.scheduled_date) patch.scheduled_date = assertDate_(adj.scheduled_date);
       if (adj.scheduled_time_slot) patch.scheduled_time_slot = str_(adj.scheduled_time_slot, 20);
-      if (adj.truck_plate !== undefined && str_(adj.truck_plate, 30)) patch.truck_plate = str_(adj.truck_plate, 30);
-      if (adj.driver_name !== undefined) patch.driver_name = str_(adj.driver_name, 80);
-      if (adj.driver_phone !== undefined) patch.driver_phone = normalizePhone_(adj.driver_phone);
+      if (Trips.count(order) < 2) {   // ออเดอร์หลายเที่ยวแก้รถที่ "แผนเที่ยวรถ" เท่านั้น
+        if (adj.truck_plate !== undefined && str_(adj.truck_plate, 30)) patch.truck_plate = str_(adj.truck_plate, 30);
+        if (adj.driver_name !== undefined) patch.driver_name = str_(adj.driver_name, 80);
+        if (adj.driver_phone !== undefined) patch.driver_phone = normalizePhone_(adj.driver_phone);
+      }
       if (adj.admin_notes !== undefined) patch.admin_notes = str_(adj.admin_notes, 1000);
       return patch;
     },
-    after: function (order, ctx) {
+    after: function (order, ctx, result) {
       if (Settings.flag('ISSUE_INVOICE_ON_CONFIRM')) {
         var doc = Docs.issue(order, 'INVOICE', (ctx.actor || SYSTEM_ACTOR).id);
         Db.update(SHEET.DOCUMENTS, 'doc_id', doc.doc_id, { sent_to_customer_at: nowStr_() });
+      }
+      if (Money.payLater(order)) {
+        // จ่ายที่โรงโม่ / ตัดเงินฝาก: ไม่ต้องรอชำระเงิน → ออกใบสั่งของและปล่อยคิวเข้าโรงโม่ทันที
+        var chain = TriggerEngine.issueDocumentsAndRelease(order, ctx.actor || SYSTEM_ACTOR);
+        if (chain && chain.warning) result.warning = chain.warning;
+        return false;   // การแจ้งลูกค้าเกิดใน ON_QUEUE_RELEASED
       }
       if (Settings.flag('NOTIFY_QUARRY_ON_CONFIRM')) {
         // แจ้งล่วงหน้าให้โรงโม่วางแผน — ยังไม่ใช่คำสั่งให้ตัก (ลูกค้ายังไม่ชำระเงิน) และไม่มีข้อมูลราคา
@@ -5791,19 +6760,25 @@ var TriggerHandlers = {
           verify_status: 'REJECTED', reject_reason: 'ลูกค้าอัปโหลดสลิปใหม่แทน', verified_at: nowStr_(), verified_by: 'SYSTEM'
         });
       });
+      var st = Money.state(order);
+      var owed = st.outstanding > 0 ? st.outstanding : num_(order.total_amount);
       Db.insert(SHEET.PAYMENTS, {
         payment_id: newId_('PAY'), order_id: order.order_id,
-        amount_paid: ctx.amount ? round2_(ctx.amount) : num_(order.total_amount),
+        amount_paid: ctx.amount ? round2_(ctx.amount) : owed,
         payment_method: 'TRANSFER', transfer_datetime: str_(ctx.transfer_datetime, 30),
         slip_drive_file_id: file.file_id, slip_drive_url: file.view_url, slip_hyperlink: file.hyperlink,
-        verify_status: 'PENDING', verified_by: '', verified_at: '', reject_reason: '', created_at: nowStr_()
+        verify_status: 'PENDING', verified_by: '', verified_at: '', reject_reason: '', created_at: nowStr_(),
+        source: 'SLIP'
       });
+      ctx.owed = owed;
+      // ปล่อยคิวแล้ว (จ่ายที่โรงโม่ / จ่ายส่วนต่าง): สถานะหลักไม่ถอยกลับ — สลิปรอตรวจแสดงเป็นป้ายในคิวของแอดมิน
+      if (isReleased_(order.order_status)) return { __to: order.order_status };
       return { payment_status: 'SLIP_UPLOADED' };
     },
-    after: function (order) {
+    after: function (order, ctx) {
       Notify.admins('มีสลิปรอตรวจสอบ ' + order.tracking_code, [
         'ลูกค้า: ' + (order.company_name || order.customer_name),
-        'ยอดที่ต้องชำระ: ' + money_(order.total_amount) + ' บาท',
+        'ยอดที่ต้องชำระ: ' + money_(ctx.owed || order.total_amount) + ' บาท',
         '→ เข้าไปตรวจสลิปและกด "ยืนยันรับเงิน"'
       ], adminOrderUrl_(order), { badge: 'สลิปรอตรวจ', icon: '💸', button: 'เปิดตรวจสลิป' });
       return false; // ไม่ส่ง Push หาลูกค้าในขั้นนี้ (ประหยัดโควตา) — หน้า Tracking แสดงสถานะให้แล้ว
@@ -5820,6 +6795,7 @@ var TriggerHandlers = {
           verified_by: (ctx.actor || SYSTEM_ACTOR).id, verified_at: nowStr_()
         });
       }
+      if (isReleased_(order.order_status)) { Money.sync(order.order_id); return { __to: order.order_status }; }
       return { payment_status: 'REJECTED' };
     },
     after: function (order, ctx) {
@@ -5829,25 +6805,61 @@ var TriggerHandlers = {
 
   /* ---- 4) แอดมินกด "ยืนยันรับเงิน" → Chain Trigger ออกเอกสารครบชุด ---- */
   ON_PAYMENT_APPROVED: {
+    /*
+     * รับเงิน 1 ก้อน: ctx.amount = จำนวนที่รับ (ไม่ระบุ = ยอดค้างทั้งหมด) | ctx.manual = บันทึกเอง ไม่ผูกกับสลิปที่รอตรวจ
+     *   ctx.pickup_id = เงินที่เก็บหน้าโรงโม่ของเที่ยวนั้น | ctx.source = ADMIN / QUARRY
+     * ก่อนปล่อยคิว (โอนก่อนรับหิน): ครบ → PAID_RECEIPT แล้วออกเอกสารปล่อยคิว | ยังไม่ครบ → กลับไปรอชำระส่วนที่เหลือ
+     * ปล่อยคิวแล้ว: สถานะหลักคงเดิม ระบบคำนวณยอดค้างของแต่ละเที่ยวใหม่
+     */
     apply: function (order, ctx) {
       var actorId = (ctx.actor || SYSTEM_ACTOR).id;
-      var pay = latestPayment_(order.order_id, 'PENDING');
+      var released = isReleased_(order.order_status);
+      var st = Money.state(order);
+      var pay = ctx.manual ? null : latestPayment_(order.order_id, 'PENDING');
+      var amount = (ctx.amount !== undefined && ctx.amount !== null && ctx.amount !== '' && num_(ctx.amount) > 0) ? round2_(ctx.amount)
+        : (st.outstanding > 0 ? st.outstanding : (pay ? num_(pay.amount_paid) : 0));
+      if (!(amount > 0)) fail_('BAD_INPUT', 'ออเดอร์นี้ไม่มียอดค้างชำระ กรุณาระบุจำนวนเงินที่รับ');
+      if (amount > 50000000) fail_('BAD_INPUT', 'จำนวนเงินสูงผิดปกติ กรุณาตรวจสอบ');
+      var method = ['CASH', 'CHEQUE', 'TRANSFER', 'OTHER'].indexOf(ctx.payment_method) >= 0 ? ctx.payment_method : 'CASH';
+      var payId;
       if (pay) {
+        payId = pay.payment_id;
         Db.update(SHEET.PAYMENTS, 'payment_id', pay.payment_id, {
-          verify_status: 'APPROVED', verified_by: actorId, verified_at: nowStr_(),
-          amount_paid: num_(order.total_amount)
+          verify_status: 'APPROVED', verified_by: actorId, verified_at: nowStr_(), amount_paid: amount
         });
       } else {
         // รับเงินสด/เช็ค หรือยืนยันโดยไม่มีสลิปในระบบ
-        var method = ['CASH', 'CHEQUE', 'TRANSFER', 'OTHER'].indexOf(ctx.payment_method) >= 0 ? ctx.payment_method : 'CASH';
+        payId = newId_('PAY');
         Db.insert(SHEET.PAYMENTS, {
-          payment_id: newId_('PAY'), order_id: order.order_id, amount_paid: num_(order.total_amount),
+          payment_id: payId, order_id: order.order_id, amount_paid: amount,
           payment_method: method, transfer_datetime: nowStr_(), slip_drive_file_id: '', slip_drive_url: '',
           slip_hyperlink: '', verify_status: 'APPROVED', verified_by: actorId, verified_at: nowStr_(),
-          reject_reason: '', created_at: nowStr_()
+          reject_reason: '', created_at: nowStr_(),
+          pickup_id: ctx.pickup_id || '', source: ctx.source || 'ADMIN', note: str_(ctx.pay_note, 200)
         });
       }
-      var patch = { payment_status: 'PAID' };
+      ctx.payment_id = payId;
+      ctx.paid_now = amount;
+      if (ctx.pickup_id) {
+        var row = Db.findOne(SHEET.PICKUPS, 'pickup_id', ctx.pickup_id);
+        if (row) {
+          Db.update(SHEET.PICKUPS, 'pickup_id', row.pickup_id, {
+            collected_amount: round2_(num_(row.collected_amount) + amount), collected_method: method,
+            collected_by: actorId, collected_at: nowStr_()
+          });
+        }
+      }
+      if (released) {
+        Money.sync(order.order_id);
+        return { __to: order.order_status };
+      }
+      var paidAfter = round2_(st.paid + amount);
+      if (paidAfter < num_(order.total_amount) - st.tol) {
+        // ชำระบางส่วน: ยังไม่ปล่อยคิว (แอดมินเลือก "ปล่อยคิว เก็บส่วนที่เหลือที่โรงโม่" ได้)
+        ctx.partial = true;
+        return { __to: STATUS.CONFIRMED, payment_status: 'PARTIAL', paid_amount: paidAfter };
+      }
+      var patch = { payment_status: 'PAID', paid_amount: paidAfter };
       if (!order.driver_pass_key) {
         patch.driver_pass_key = randCode_(24);
         patch.driver_pass_url = Urls.pickup(order.tracking_code, patch.driver_pass_key);
@@ -5855,9 +6867,41 @@ var TriggerHandlers = {
       return patch;
     },
     after: function (order, ctx, result) {
-      var chain = TriggerEngine.issueDocumentsAndRelease(order, ctx.actor || SYSTEM_ACTOR);
-      if (chain && chain.warning) result.warning = chain.warning;
-      return false; // การแจ้งลูกค้าเกิดใน ON_DOCUMENTS_ISSUED
+      var actor = ctx.actor || SYSTEM_ACTOR;
+      if (result.to === STATUS.PAID_RECEIPT) {
+        var chain = TriggerEngine.issueDocumentsAndRelease(order, actor);
+        if (chain && chain.warning) result.warning = chain.warning;
+        return false; // การแจ้งลูกค้าเกิดใน ON_DOCUMENTS_ISSUED
+      }
+      // รับเงินบางส่วน หรือรับเงินของออเดอร์ที่ปล่อยคิวแล้ว → ออกใบเสร็จของเงินก้อนนี้ แล้วแจ้งลูกค้า
+      var doc = Docs.issue(order, 'RECEIPT', actor.id, { payment_id: ctx.payment_id });
+      var st = Money.state(order);
+      var ok = Notify.customer(order, 'PAYMENT_RECEIVED', { amount: ctx.paid_now, outstanding: st.outstanding, receipt_url: doc.drive_pdf_url });
+      if (ok) Db.update(SHEET.DOCUMENTS, 'doc_id', doc.doc_id, { sent_to_customer_at: nowStr_() });
+      return ok;
+    }
+  },
+
+  /* ---- 4C) ปล่อยคิวโดยยังไม่ชำระครบ (จ่ายที่โรงโม่ / ตัดเงินฝาก) ---- */
+  ON_QUEUE_RELEASED: {
+    apply: function (order) {
+      var st = Money.state(order);
+      var patch = { payment_status: st.terms === PAY_TERMS.ACCOUNT ? 'ACCOUNT' : (st.paid > st.tol ? 'PARTIAL' : 'UNPAID') };
+      if (!order.driver_pass_key) {
+        patch.driver_pass_key = randCode_(24);
+        patch.driver_pass_url = Urls.pickup(order.tracking_code, patch.driver_pass_key);
+      }
+      return patch;
+    },
+    after: function (order) {
+      var ok = Notify.customer(order, 'RELEASED');
+      if (ok) Docs.markSent(order.order_id, ['PICKUP_ORDER'], 'sent_to_customer_at');
+      var sentQuarry = Notify.quarryStaff(order.quarry_id, 'เตรียมหิน ' + order.tracking_code, quarryOrderLines_(order).concat([
+        '→ ยืนยันแล้ว เตรียมหินตามรายการได้เลย'
+      ]), { badge: 'ยืนยันแล้ว — เตรียมหิน', icon: '✅' });
+      if (sentQuarry) Docs.markSent(order.order_id, ['QUARRY_DISPATCH'], 'sent_to_quarry_at');
+      if (Money.terms(order) === PAY_TERMS.ACCOUNT) accountLowAlert_(order);
+      return ok;
     }
   },
 
@@ -5876,26 +6920,29 @@ var TriggerHandlers = {
 
   /* ---- 5A) คนขับกด "กำลังเดินทางไปโรงโม่" ---- */
   ON_DRIVER_EN_ROUTE: {
-    apply: function (order) {
-      var pk = ensurePickupRow_(order);
-      if (pk.pickup_status === 'SCHEDULED') {
-        Db.update(SHEET.PICKUPS, 'pickup_id', pk.pickup_id, { pickup_status: 'DRIVER_EN_ROUTE', en_route_at: nowStr_() });
-      }
+    apply: function (order, ctx) {
+      var pk = Trips.pick(order, ctx, 'ON_DRIVER_EN_ROUTE');
+      if (pk.pickup_status !== 'SCHEDULED') fail_('INVALID_TRANSITION', 'บันทึกสถานะกำลังเดินทางของรถเที่ยวนี้ไปแล้ว');
+      Db.update(SHEET.PICKUPS, 'pickup_id', pk.pickup_id, { pickup_status: 'DRIVER_EN_ROUTE', en_route_at: nowStr_() });
+      tripCtx_(order, pk, ctx);
       return {};
     },
-    after: function (order) {
-      Notify.quarryStaff(order.quarry_id, 'รถกำลังเดินทางมา ' + order.tracking_code, [
-        'ทะเบียนรถ: ' + (order.truck_plate || '-'), 'รายการ: ' + itemsText_(order.order_id)
+    after: function (order, ctx) {
+      var t = ctx.trip || {};
+      Notify.quarryStaff(order.quarry_id, 'รถกำลังเดินทางมา ' + order.tracking_code + (t.label ? ' (' + t.label + ')' : ''), [
+        'ทะเบียนรถ: ' + (t.truck_plate || order.truck_plate || '-'), 'รายการ: ' + (t.items_text || itemsText_(order.order_id))
       ], { badge: 'รถกำลังมา', icon: '🚛' });
-      return Settings.flag('NOTIFY_CUSTOMER_EN_ROUTE') ? Notify.customer(order, 'EN_ROUTE') : false;
+      return Settings.flag('NOTIFY_CUSTOMER_EN_ROUTE') ? Notify.customer(order, 'EN_ROUTE', { truck_plate: t.truck_plate, trip_label: t.label }) : false;
     }
   },
 
   /* ---- 5B) คนขับกด "ถึงโรงโม่" หรือ ฝ่ายโรงโม่สแกน QR/กด "รับรถเข้าตักหิน" ---- */
   ON_TRUCK_CHECKIN: {
     apply: function (order, ctx) {
-      var pk = ensurePickupRow_(order);
+      var pk = Trips.pick(order, ctx, 'ON_TRUCK_CHECKIN');
+      if (TRIP_DONE.indexOf(pk.pickup_status) >= 0) fail_('INVALID_TRANSITION', 'รถเที่ยวนี้ชั่งน้ำหนักและปล่อยออกจากโรงโม่แล้ว');
       var patch = {};
+      ctx.first_arrival = !pk.arrived_at;
       if (!pk.arrived_at) patch.arrived_at = nowStr_();
       if (ctx.source === 'QUARRY') {
         patch.pickup_status = 'LOADING';
@@ -5905,16 +6952,20 @@ var TriggerHandlers = {
         patch.pickup_status = 'AT_QUARRY';
       }
       Db.update(SHEET.PICKUPS, 'pickup_id', pk.pickup_id, patch);
+      tripCtx_(order, pk, ctx);
       return {};
     },
     after: function (order, ctx, result) {
-      if (result.from !== STATUS.PICKUP_ISSUED) return false; // แจ้งลูกค้าเฉพาะครั้งแรกที่รถเข้าโรงโม่
+      var t = ctx.trip || {};
+      // รถเที่ยวนี้เช็กอินไปแล้ว (เช่น โรงโม่กด "เริ่มตักหิน" หลังคนขับเช็กอินเอง) → ไม่แจ้งซ้ำ
+      if (!ctx.first_arrival && result.from !== STATUS.PICKUP_ISSUED) return false;
       if (ctx.source !== 'QUARRY') {
-        Notify.quarryStaff(order.quarry_id, 'รถถึงหน้าโรงโม่แล้ว ' + order.tracking_code, [
-          'ทะเบียนรถ: ' + (order.truck_plate || '-'), 'รายการ: ' + itemsText_(order.order_id), '→ กด "รับรถเข้าตักหิน"'
+        Notify.quarryStaff(order.quarry_id, 'รถถึงหน้าโรงโม่แล้ว ' + order.tracking_code + (t.label ? ' (' + t.label + ')' : ''), [
+          'ทะเบียนรถ: ' + (t.truck_plate || order.truck_plate || '-'), 'รายการ: ' + (t.items_text || itemsText_(order.order_id)), '→ กด "รับรถเข้าตักหิน"'
         ], { badge: 'รถถึงหน้าโรงโม่', icon: '📍' });
       }
-      return Notify.customer(order, 'AT_QUARRY');
+      // แจ้งลูกค้าเฉพาะรถคันแรกของออเดอร์ (ประหยัดโควตา LINE) — เที่ยวถัดไปดูได้ที่หน้าติดตามสถานะ
+      return result.from === STATUS.PICKUP_ISSUED ? Notify.customer(order, 'AT_QUARRY') : false;
     }
   },
 
@@ -5928,22 +6979,25 @@ var TriggerHandlers = {
       if (net === null || net <= 0) fail_('BAD_INPUT', 'กรุณากรอกน้ำหนักเข้า-ออก หรือน้ำหนักสุทธิ (ตัน) ให้ถูกต้อง');
       if (net > 200) fail_('BAD_INPUT', 'น้ำหนักสุทธิสูงผิดปกติ กรุณาตรวจสอบหน่วย (ตัน)');
       if (!ctx.weigh_image_base64) fail_('BAD_INPUT', 'กรุณาแนบรูปใบชั่งน้ำหนัก');
+      var pk = weighTrip_(order, ctx);
+      ctx.pickup_id = pk.pickup_id;   // ล็อกเที่ยวรถที่เลือกไว้ให้ apply ใช้ตัวเดียวกัน
+      var tag = Trips.rows(order.order_id).length > 1 ? '_T' + tripNo_(pk) : '';
       var actorId = (ctx.actor || SYSTEM_ACTOR).id;
       var out = { weight_in: wIn, weight_out: wOut, net: round2_(net) };
       out.weigh = DriveSvc.saveImage({
-        key: 'EVIDENCE', category: 'WEIGHBRIDGE', baseName: 'WEIGH_' + order.order_id,
+        key: 'EVIDENCE', category: 'WEIGHBRIDGE', baseName: 'WEIGH_' + order.order_id + tag,
         base64: ctx.weigh_image_base64, mime: ctx.weigh_mime, orderId: order.order_id, uploadedBy: actorId, isPublic: true
       });
       if (ctx.load_image_base64) {
         out.load = DriveSvc.saveImage({
-          key: 'EVIDENCE', category: 'LOADING_PHOTO', baseName: 'LOAD_' + order.order_id,
+          key: 'EVIDENCE', category: 'LOADING_PHOTO', baseName: 'LOAD_' + order.order_id + tag,
           base64: ctx.load_image_base64, mime: ctx.load_mime, orderId: order.order_id, uploadedBy: actorId, isPublic: true
         });
       }
       return out;
     },
     apply: function (order, ctx, prep) {
-      var pk = ensurePickupRow_(order);
+      var pk = weighTrip_(order, ctx);
       var delivery = order.delivery_type === DELIVERY.STORE_DELIVERY;
       var patch = {
         pickup_status: delivery ? 'OUT_FOR_DELIVERY' : 'COMPLETED',
@@ -5958,18 +7012,60 @@ var TriggerHandlers = {
       if (!delivery) patch.completed_at = nowStr_();
       if (!pk.arrived_at) patch.arrived_at = nowStr_();
       Db.update(SHEET.PICKUPS, 'pickup_id', pk.pickup_id, patch);
-      return {};
+      // ---- เงินของเที่ยวนี้: คิดตามน้ำหนักสุทธิที่ชั่งได้จริง ----
+      pk = Db.findOne(SHEET.PICKUPS, 'pickup_id', pk.pickup_id);
+      var amt = Money.tripAmount(order, pk, orderItems_(order.order_id), true);
+      var byAccount = Money.terms(order) === PAY_TERMS.ACCOUNT && !!order.member_id;
+      Db.update(SHEET.PICKUPS, 'pickup_id', pk.pickup_id, {
+        charge_qty: amt.qty, charge_amount: amt.gross, pay_status: byAccount ? 'ACCOUNT' : 'DUE', pay_due: byAccount ? 0 : amt.gross
+      });
+      var t = tripCtx_(order, pk, ctx);
+      if (byAccount) {
+        // ลูกค้าเงินฝาก/เครดิต: ตัดยอดทันที ไม่ต้องเก็บเงินที่โรงโม่
+        ctx.account_balance = Account.post(order.member_id, 'CHARGE', -amt.gross, {
+          order_id: order.order_id, pickup_id: pk.pickup_id,
+          note: order.tracking_code + (t.label ? ' ' + t.label : '') + ' • ' + (amt.product_name ? amt.product_name + ' ' + qty_(amt.qty) + ' ' + amt.unit : t.items_text) + ' • ' + t.truck_plate
+        }, (ctx.actor || SYSTEM_ACTOR).id);
+      }
+      var ms = Money.sync(order.order_id);   // เงินที่จ่ายไว้แล้วตัดให้เที่ยวนี้ก่อน → เหลือยอดที่ต้องเก็บจากคนขับ (ถ้ามี)
+      var after = Db.findOne(SHEET.PICKUPS, 'pickup_id', pk.pickup_id);
+      ctx.money = { charge: amt.gross, due: after.pay_status === 'DUE' ? num_(after.pay_due) : 0, by_account: byAccount, state: ms };
+      // ออเดอร์หลายเที่ยว: ยังเหลือรถที่ต้องมารับ → ออเดอร์ยังไม่จบ
+      return t.left > 0 ? { __to: STATUS.AT_QUARRY_LOADING } : {};
     },
     after: function (order, ctx, result, prep) {
-      Docs.issue(order, 'DELIVERY_NOTE', (ctx.actor || SYSTEM_ACTOR).id); // ใบส่งสินค้า (น้ำหนักเข้า/ออก/สุทธิ)
-      alertWeightVariance_(order, prep.net);
+      var t = ctx.trip || {};
+      Docs.issue(order, 'DELIVERY_NOTE', (ctx.actor || SYSTEM_ACTOR).id, { pickup_id: t.pickup_id }); // ใบส่งสินค้าของเที่ยวนี้ (น้ำหนักเข้า/ออก/สุทธิ)
+      var money = ctx.money || {};
+      // ส่วนต่างน้ำหนัก: เที่ยวเดียวเทียบทันที / หลายเที่ยวเทียบยอดรวมเมื่อครบทุกเที่ยว
+      // (คิดเงินตามน้ำหนักจริงแล้ว ระบบคำนวณยอดค้าง/ยอดเกินให้เอง จึงเตือนเฉพาะเมื่อยังคิดเงินตามจำนวนที่สั่ง)
+      if (!Money.byActual()) {
+        if (!t.multi) alertWeightVariance_(order, prep.net);
+        else if (result.to === STATUS.COMPLETED) alertWeightVariance_(order, Trips.netTotal(order.order_id));
+      }
+      if (money.by_account) accountLowAlert_(order);
+      // ปิดงานแล้วแต่เงินยังไม่ลงตัว → บอกแอดมิน (ค้างชำระ = ต้องตามเก็บ / ชำระเกิน = ต้องคืนหรือยกไปเป็นเงินฝาก)
+      if (result.to !== STATUS.AT_QUARRY_LOADING && money.state) {
+        var fin = Money.state(order);
+        // ยอดค้างที่โรงโม่กำลังจะเก็บจากคนขับยังไม่ต้องเตือน (ถ้าเก็บไม่ได้ งานตรวจยอดค้างจะเตือนภายหลัง)
+        if (fin.overpaid > 0 || (fin.due_now > 0 && !Money.quarryCollects())) {
+          Notify.admins((fin.due_now > 0 ? 'รับหินครบแล้ว ยังค้างชำระ ' : 'รับหินครบแล้ว ลูกค้าชำระเกิน ') + order.tracking_code, [
+            'ลูกค้า: ' + (order.company_name || order.customer_name) + ' (' + order.phone + ')',
+            'ค่าหินตามน้ำหนักจริง: ' + money_(fin.charged) + ' บาท | รับแล้ว ' + money_(fin.paid) + ' บาท',
+            fin.due_now > 0 ? 'ค้างชำระ: ' + money_(fin.due_now) + ' บาท → เก็บเงินแล้วกด "บันทึกรับเงิน"'
+              : 'ชำระเกิน: ' + money_(fin.overpaid) + ' บาท → คืนเงิน หรือโอนเข้าเงินฝากของลูกค้า'
+          ], adminOrderUrl_(order), { badge: fin.due_now > 0 ? 'ค้างชำระ' : 'ชำระเกิน', icon: '💰', button: 'เปิดออเดอร์นี้' });
+        }
+      }
       if (Settings.flag('NOTIFY_ADMIN_ON_COMPLETED')) {
-        Notify.admins('รถรับหินเสร็จแล้ว ' + order.tracking_code, [
+        Notify.admins('รถรับหินเสร็จแล้ว ' + order.tracking_code + (t.label ? ' (' + t.label + ')' : ''), [
           'ลูกค้า: ' + (order.company_name || order.customer_name),
-          'รายการ: ' + itemsText_(order.order_id),
-          'น้ำหนักสุทธิ: ' + qty_(prep.net) + ' ตัน | ทะเบียนรถ: ' + (order.truck_plate || '-')
+          'รายการ: ' + (t.items_text || itemsText_(order.order_id)),
+          'น้ำหนักสุทธิ: ' + qty_(prep.net) + ' ตัน | ทะเบียนรถ: ' + (t.truck_plate || order.truck_plate || '-'),
+          t.multi ? 'รับแล้ว ' + t.done + '/' + t.trip_count + ' เที่ยว' + (t.left ? ' — เหลืออีก ' + t.left + ' เที่ยว' : ' — ครบทุกเที่ยว') : ''
         ], adminOrderUrl_(order), { badge: 'รับหินเสร็จ', icon: '📦', button: 'เปิดออเดอร์นี้' });
       }
+      if (result.to === STATUS.AT_QUARRY_LOADING) return false;   // ยังเหลือเที่ยวรถ — แจ้งลูกค้าครั้งเดียวเมื่อครบทุกเที่ยว
       if (result.to === STATUS.COMPLETED) {
         Crm.onOrderCompleted(order);
         return Notify.customer(order, 'COMPLETED');
@@ -5980,6 +7076,14 @@ var TriggerHandlers = {
         ]);
       }
       return Notify.customer(order, 'OUT_FOR_DELIVERY');
+    }
+  },
+
+  /* ---- 6A) แอดมินปิดงานเที่ยวรถ: ยกเลิกเที่ยวที่ยังไม่มา ทำให้ทุกเที่ยวที่เหลือเสร็จครบแล้ว ---- */
+  ON_ALL_TRIPS_DONE: {
+    after: function (order) {
+      Crm.onOrderCompleted(order);
+      return Notify.customer(order, 'COMPLETED');
     }
   },
 
@@ -6009,8 +7113,21 @@ var TriggerHandlers = {
 
   /* ---- ยกเลิกออเดอร์ (ก่อนรับชำระเงินเท่านั้น) ---- */
   ON_ORDER_CANCELLED: {
+    prepare: function (order) {
+      // ปล่อยคิวแล้ว (จ่ายที่โรงโม่): ยกเลิกได้เมื่อยังไม่ได้รับเงิน — ถ้ารับเงินแล้วต้องคืนเงินให้เรียบร้อยก่อน
+      if (order.order_status !== STATUS.PICKUP_ISSUED) return null;
+      if (Money.state(order).paid > Money.tol()) {
+        fail_('INVALID_TRANSITION', 'ออเดอร์นี้รับชำระเงินแล้ว ยกเลิกในระบบไม่ได้ — กรุณาคืนเงิน/ตกลงกับลูกค้า แล้วปิดงานด้วยการแก้แผนเที่ยวรถ');
+      }
+      return null;
+    },
     apply: function (order, ctx) {
       var reason = str_(ctx.reason, 300);
+      // คิวโรงโม่ของออเดอร์นี้ถูกยกเลิกไปด้วย
+      Trips.rows(order.order_id).forEach(function (r) {
+        if (TRIP_LOCKED.indexOf(r.pickup_status) >= 0) fail_('INVALID_TRANSITION', 'มีรถของออเดอร์นี้เข้าโรงโม่แล้ว ยกเลิกไม่ได้');
+        Db.update(SHEET.PICKUPS, 'pickup_id', r.pickup_id, { pickup_status: 'CANCELLED' });
+      });
       Db.where(SHEET.PAYMENTS, function (p) {
         return String(p.order_id) === String(order.order_id) && p.verify_status === 'PENDING';
       }).forEach(function (p) {
@@ -6025,7 +7142,8 @@ var TriggerHandlers = {
     },
     after: function (order, ctx, result) {
       // โรงโม่ได้รับ "แจ้งล่วงหน้า" ไปแล้วตอนแอดมินยืนยัน → ต้องบอกด้วยว่าออเดอร์นี้ไม่มาแล้ว
-      if (Settings.flag('NOTIFY_QUARRY_ON_CONFIRM') && (result.from === STATUS.CONFIRMED || result.from === STATUS.SLIP_UPLOADED)) {
+      if (result.from === STATUS.PICKUP_ISSUED ||
+        (Settings.flag('NOTIFY_QUARRY_ON_CONFIRM') && (result.from === STATUS.CONFIRMED || result.from === STATUS.SLIP_UPLOADED))) {
         Notify.quarryStaff(order.quarry_id, 'ยกเลิกออเดอร์ ' + order.tracking_code, quarryOrderLines_(order).concat([
           '→ ไม่ต้องเตรียมหินสำหรับออเดอร์นี้'
         ]), { badge: 'ยกเลิกแล้ว', icon: '❌' });
@@ -6039,19 +7157,56 @@ var TriggerHandlers = {
  * ตัวช่วยของ Trigger Engine
  * ========================================================================== */
 
-/** สร้างแถวคิวโรงโม่ (Quarry_Pickups) ถ้ายังไม่มี */
+/** แถวคิวโรงโม่ (Quarry_Pickups) เที่ยวแรกของออเดอร์ — สร้างให้ถ้ายังไม่มี */
 function ensurePickupRow_(order) {
-  var existing = Db.findOne(SHEET.PICKUPS, 'order_id', order.order_id);
-  if (existing) return existing;
-  return withLock_(function () {
-    var again = Db.findOne(SHEET.PICKUPS, 'order_id', order.order_id);
-    if (again) return again;
-    return Db.insert(SHEET.PICKUPS, {
-      pickup_id: newId_('PKU'), order_id: order.order_id, quarry_id: order.quarry_id,
-      truck_plate: order.truck_plate, driver_name: order.driver_name, driver_phone: order.driver_phone,
-      pickup_status: 'SCHEDULED'
-    });
-  });
+  return Trips.ensureRows(order)[0];
+}
+
+/** เก็บข้อมูลเที่ยวรถที่เหตุการณ์นี้กระทำไว้ใน ctx (ใช้ในข้อความแจ้งเตือน) + หมายเหตุในไทม์ไลน์ของออเดอร์หลายเที่ยว */
+function tripCtx_(order, row, ctx) {
+  var t = Trips.snapshot(order, row);
+  t.items_text = Trips.itemsText({
+    product_id: row.product_id, product_name: row.product_name, planned_qty: row.planned_qty, unit: row.unit
+  }, orderItems_(order.order_id));
+  ctx.trip = t;
+  if (t.multi && !ctx.note) ctx.note = t.label + ' • ' + t.truck_plate;
+  return t;
+}
+
+/** เที่ยวรถที่จะชั่งน้ำหนักปล่อยออก — ออเดอร์หลายเที่ยวต้องเป็นเที่ยวที่เช็กอินเข้าโรงโม่แล้วเท่านั้น */
+function weighTrip_(order, ctx) {
+  var pk = Trips.pick(order, ctx, 'ON_WEIGHBRIDGE_DONE');
+  if (TRIP_DONE.indexOf(pk.pickup_status) >= 0) fail_('INVALID_TRANSITION', 'รถเที่ยวนี้ชั่งน้ำหนักและปล่อยออกจากโรงโม่ไปแล้ว');
+  if (Trips.rows(order.order_id).length > 1 && ['AT_QUARRY', 'LOADING'].indexOf(pk.pickup_status) < 0) {
+    fail_('INVALID_TRANSITION', 'รถเที่ยวนี้ยังไม่ได้เช็กอินเข้าโรงโม่ กรุณากด "รับรถเข้าตักหิน" ก่อน');
+  }
+  return pk;
+}
+
+/** เงินฝากของลูกค้าติดลบเกินวงเงินเครดิต (หรือไม่พอสำหรับออเดอร์นี้) → แจ้งแอดมินให้ตามเติมเงิน */
+function accountLowAlert_(order) {
+  var m = order.member_id ? Db.findOne(SHEET.MEMBERS, 'member_id', order.member_id) : null;
+  if (!m) return;
+  var acc = Account.view(m);
+  var st = Money.state(order);
+  var need = round2_(st.expected - st.charged);   // ค่าหินของเที่ยวที่ยังไม่มารับ (โดยประมาณ)
+  if (acc.available - need >= 0) return;
+  Notify.admins('เงินฝากลูกค้าไม่พอ ' + order.tracking_code, [
+    'ลูกค้า: ' + (order.company_name || order.customer_name) + ' (' + order.phone + ')',
+    'เงินฝากคงเหลือ: ' + money_(acc.balance) + ' บาท' + (acc.credit_limit ? ' | วงเงินเครดิต ' + money_(acc.credit_limit) + ' บาท' : ''),
+    need > 0 ? 'ยังเหลือหินรอรับอีกประมาณ ' + money_(need) + ' บาท' : '',
+    '→ แจ้งลูกค้าเติมเงิน แล้วบันทึก "รับเงินฝาก" ที่หน้าลูกค้า'
+  ], adminOrderUrl_(order), { badge: 'เงินฝากไม่พอ', icon: '💳', button: 'เปิดออเดอร์นี้' });
+}
+
+/** บรรทัดเรื่องเที่ยวรถในแจ้งเตือนออเดอร์ใหม่ของแอดมิน (ว่าง = เที่ยวเดียวปกติ) */
+function tripAdminLine_(order) {
+  if (order.delivery_type === DELIVERY.STORE_DELIVERY) return '';
+  if (Trips.count(order) > 1) return 'รถ: ' + Trips.truckText(order);
+  var cap = Trips.defaultCapacity();
+  var tons = 0;
+  orderItems_(order.order_id).forEach(function (it) { if (String(it.unit) === 'ตัน') tons += num_(it.quantity); });
+  return tons > cap * 1.1 ? '⚠️ ' + qty_(tons) + ' ตัน เกินรถ 1 เที่ยว (' + qty_(cap) + ' ตัน) — ลูกค้ายังไม่ได้แบ่งเที่ยวรถ กรุณาช่วยจัดเที่ยว' : '';
 }
 
 function latestPayment_(orderId, status) {
@@ -6078,8 +7233,11 @@ function quarryOrderLines_(order) {
   return [
     'รายการ: ' + itemsText_(order.order_id),
     'นัดรับ: ' + thaiDate_(order.scheduled_date) + (order.scheduled_time_slot ? ' ' + order.scheduled_time_slot + ' น.' : ''),
-    'ทะเบียนรถ: ' + (order.truck_plate || '-') + (order.driver_name ? ' (' + order.driver_name + ')' : ''),
-    'ลูกค้า: ' + (order.company_name || order.customer_name)
+    Trips.count(order) > 1 ? 'เที่ยวรถ: ' + Trips.truckText(order)
+      : 'ทะเบียนรถ: ' + (order.truck_plate || '-') + (order.driver_name ? ' (' + order.driver_name + ')' : ''),
+    'ลูกค้า: ' + (order.company_name || order.customer_name),
+    // ฝ่ายโรงโม่ต้องรู้ว่าต้องเก็บเงินจากคนขับหรือไม่ (บอกเฉพาะสถานะ ไม่มีตัวเลข)
+    (isReleased_(order.order_status) || Money.payLater(order)) ? 'การชำระเงิน: ' + Money.note(order) : ''
   ];
 }
 
@@ -6094,6 +7252,11 @@ function quarryLoadTotals_(orders) {
     });
   });
   return keys.map(function (k) { return names[k][0] + ' ' + qty_(round2_(sum[k])) + ' ' + names[k][1]; });
+}
+
+/** จำนวนเที่ยวรถรวมของออเดอร์ชุดหนึ่ง */
+function tripTotal_(orders) {
+  return orders.reduce(function (n, o) { return n + Trips.count(o); }, 0);
 }
 
 /** แจ้งแอดมินเมื่อน้ำหนักสุทธิจริงต่างจากปริมาณที่สั่ง (และชำระเงินไว้) เกินเกณฑ์ */
@@ -6168,12 +7331,12 @@ function jobPickupMorningAlert() {
   });
   Object.keys(byQuarry).forEach(function (qid) {
     var list = byQuarry[qid].sort(function (a, b) { return String(a.scheduled_time_slot).localeCompare(String(b.scheduled_time_slot)); });
-    Notify.quarryStaff(qid, 'สรุปคิวรถวันนี้ ' + list.length + ' คัน (' + thaiDate_(today) + ')',
+    Notify.quarryStaff(qid, 'สรุปคิวรถวันนี้ ' + tripTotal_(list) + ' คัน (' + thaiDate_(today) + ')',
       ['รวมที่ต้องเตรียม: ' + quarryLoadTotals_(list).join(' • ')].concat(list.map(function (o) {
-        return '• ' + (o.scheduled_time_slot || '-') + ' | ' + (o.truck_plate || '-') + ' | ' + itemsText_(o.order_id);
+        return '• ' + (o.scheduled_time_slot || '-') + ' | ' + (Trips.truckText(o) || '-') + ' | ' + itemsText_(o.order_id);
       })), { badge: 'สรุปคิววันนี้', icon: '🌅' });
   });
-  var total = Object.keys(byQuarry).reduce(function (n, k) { return n + byQuarry[k].length; }, 0);
+  var total = Object.keys(byQuarry).reduce(function (n, k) { return n + tripTotal_(byQuarry[k]); }, 0);
   if (total || unpaid.length) {
     Notify.admins('สรุปนัดรับหินวันนี้ (' + thaiDate_(today) + ')', [
       'พร้อมรับหิน: ' + total + ' คัน',
@@ -6204,18 +7367,48 @@ function jobQuarryTomorrowSummary() {
     var lines = [];
     if (list.length) {
       lines.push('รวมที่ต้องเตรียม: ' + quarryLoadTotals_(list).join(' • '));
-      list.forEach(function (o) { lines.push('• ' + (o.scheduled_time_slot || '-') + ' | ' + (o.truck_plate || '-') + ' | ' + itemsText_(o.order_id)); });
+      list.forEach(function (o) { lines.push('• ' + (o.scheduled_time_slot || '-') + ' | ' + (Trips.truckText(o) || '-') + ' | ' + itemsText_(o.order_id)); });
     }
     if (wait.length) lines.push('รอชำระเงินอีก ' + wait.length + ' ออเดอร์ (' + quarryLoadTotals_(wait).join(' • ') + ') — ยังไม่ยืนยัน');
-    var ok = Notify.quarryStaff(qid, 'คิวพรุ่งนี้ ' + list.length + ' คัน (' + thaiDate_(tomorrow) + ')', lines,
+    var ok = Notify.quarryStaff(qid, 'คิวพรุ่งนี้ ' + tripTotal_(list) + ' คัน (' + thaiDate_(tomorrow) + ')', lines,
       { badge: 'เตรียมหินสำหรับพรุ่งนี้', icon: '📋' });
     if (ok) sent++;
   });
   return sent;
 }
 
-/** ทุก 2 ชม.: ออเดอร์เลยเวลานัดรับแล้วยังไม่เช็กอิน → แจ้งแอดมินโทรติดตาม (วันละครั้งต่อออเดอร์) */
+/**
+ * รถชั่งน้ำหนักออกไปแล้วแต่ยังไม่ได้เก็บเงิน (เกิน PAYMENT_OVERDUE_HOURS ชั่วโมง) → แจ้งแอดมินวันละครั้งต่อออเดอร์
+ * คืนจำนวนออเดอร์ที่แจ้ง
+ */
+function unpaidAlert_() {
+  var hours = Settings.num('PAYMENT_OVERDUE_HOURS', 2);
+  var now = Date.now();
+  var today = todayStr_();
+  var histBy = Db.groupBy(SHEET.HISTORY, 'order_id');
+  var orderBy = Db.indexBy(SHEET.ORDERS, 'order_id');
+  var dueBy = {};
+  Db.where(SHEET.PICKUPS, function (r) { return r.pay_status === 'DUE' && num_(r.pay_due) > 0; }).forEach(function (r) {
+    var at = parseDate_(r.released_at || r.completed_at);
+    if (!at || now < at.getTime() + hours * 3600000) return;
+    dueBy[r.order_id] = round2_((dueBy[r.order_id] || 0) + num_(r.pay_due));
+  });
+  var list = Object.keys(dueBy).map(function (id) { return orderBy[id]; }).filter(function (o) {
+    return o && !isTrue_(o.is_deleted) && o.order_status !== STATUS.CANCELLED && !(histBy[o.order_id] || []).some(function (h) {
+      return h.trigger_event === 'ON_UNPAID_ALERT' && String(h.timestamp).substring(0, 10) === today;
+    });
+  });
+  if (!list.length) return 0;
+  Notify.admins('รับหินแล้วยังไม่ได้ชำระ ' + list.length + ' ออเดอร์', list.map(function (o) {
+    return '• ' + o.tracking_code + ' | ' + (o.company_name || o.customer_name) + ' ' + o.phone + ' | ค้าง ' + money_(dueBy[o.order_id]) + ' บาท';
+  }).concat(['→ ตามเก็บเงิน แล้วกด "บันทึกรับเงิน" ในออเดอร์']), Urls.page('admin.html'), { badge: 'ค้างชำระ', icon: '💰' });
+  list.forEach(function (o) { TriggerEngine.log(o, 'ON_UNPAID_ALERT', 'รับหินแล้วยังค้างชำระ ' + money_(dueBy[o.order_id]) + ' บาท — แจ้งแอดมิน', false); });
+  return list.length;
+}
+
+/** ทุก 2 ชม.: ออเดอร์เลยเวลานัดรับแล้วยังไม่เช็กอิน → แจ้งแอดมินโทรติดตาม (วันละครั้งต่อออเดอร์) + ตรวจยอดค้างชำระ */
 function jobStuckOrderDetector() {
+  try { unpaidAlert_(); } catch (err) { console.error('unpaidAlert_: ' + (err && err.stack || err)); }
   var grace = Settings.num('OVERDUE_GRACE_HOURS', 1);
   var now = Date.now();
   var today = todayStr_();
@@ -6236,7 +7429,7 @@ function jobStuckOrderDetector() {
   if (!overdue.length) return;
   var ok = Notify.admins('รถยังไม่เข้ารับหินตามนัด ' + overdue.length + ' รายการ', overdue.map(function (o) {
     return '• ' + o.tracking_code + ' | ' + (o.company_name || o.customer_name) + ' ' + o.phone + ' | นัด ' +
-      thaiDate_(o.scheduled_date) + ' ' + (o.scheduled_time_slot || '') + ' | ' + (o.truck_plate || '-');
+      thaiDate_(o.scheduled_date) + ' ' + (o.scheduled_time_slot || '') + ' | ' + (Trips.truckText(o) || '-');
   }).concat(['→ กรุณาโทรติดตามลูกค้า']), Urls.page('admin.html'), { badge: 'รถไม่มาตามนัด', icon: '⏰' });
   overdue.forEach(function (o) {
     TriggerEngine.log(o, 'ON_OVERDUE_ALERT', 'เลยเวลานัดรับแล้วยังไม่เช็กอิน — แจ้งแอดมิน', false);
@@ -6284,6 +7477,445 @@ function onSheetEdit(e) {
     console.error('onSheetEdit: ' + err2);
   }
 }
+
+
+/* ===================== gas/TripService.gs ===================== */
+/**
+ * ============================================================================
+ *  TripService.gs — ออเดอร์เดียว รับหินหลายคัน / หลายเที่ยว
+ * ============================================================================
+ *  หลักการ
+ *    - ออเดอร์ยังเป็น "ใบเดียว จ่ายครั้งเดียว ใบเสร็จใบเดียว" เหมือนเดิม
+ *    - "เที่ยวรถ" (Trip) = รถ 1 คันเข้ารับหิน 1 ครั้ง — 1 เที่ยวบรรทุกหินชนิดเดียว
+ *    - แผนเที่ยวรถเก็บที่ Orders.trips_json ตั้งแต่สั่งซื้อ (ลูกค้าจัดเอง หรือแอดมินจัดให้)
+ *      เมื่อชำระเงินและปล่อยคิวแล้ว ระบบสร้างแถวใน Quarry_Pickups เที่ยวละ 1 แถว (trip_no)
+ *      จากนั้นแถวใน Quarry_Pickups คือข้อมูลจริงของแต่ละเที่ยว (สถานะ น้ำหนัก รูปใบชั่ง)
+ *    - ออเดอร์ที่ไม่มีแผน (trips_json ว่าง) = เที่ยวเดียวทั้งออเดอร์ ทำงานเหมือนเดิมทุกอย่าง
+ *    - สถานะออเดอร์: PICKUP_ISSUED → AT_QUARRY_LOADING (รถคันแรกเข้า) → COMPLETED (ครบทุกเที่ยว)
+ */
+
+var TRIP_LOCKED = ['AT_QUARRY', 'LOADING', 'OUT_FOR_DELIVERY', 'COMPLETED'];   // รถเข้าโรงโม่แล้ว → แก้ไขเที่ยวนี้ไม่ได้
+var TRIP_DONE = ['COMPLETED', 'OUT_FOR_DELIVERY'];                             // ชั่งน้ำหนักและปล่อยรถแล้ว
+var TRIP_STATUS_LABEL = {
+  PLANNED: 'รอชำระเงิน',
+  SCHEDULED: 'รอเข้ารับหิน',
+  DRIVER_EN_ROUTE: 'กำลังเดินทาง',
+  AT_QUARRY: 'ถึงโรงโม่แล้ว',
+  LOADING: 'กำลังตักหิน',
+  COMPLETED: 'รับหินแล้ว',
+  OUT_FOR_DELIVERY: 'ออกจัดส่ง',
+  CANCELLED: 'ยกเลิก'
+};
+
+function isArray_(v) { return Object.prototype.toString.call(v) === '[object Array]'; }
+function hasValue_(v) { return v !== '' && v !== null && v !== undefined; }
+function tripNo_(row) { return Math.round(num_(row.trip_no)) || 1; }
+
+var Trips = {
+
+  maxPerOrder: function () {
+    return Math.min(Math.max(Math.round(Settings.num('MAX_TRIPS_PER_ORDER', 30)) || 30, 1), 60);
+  },
+
+  /** ความจุรถตั้งต้น (ตัน/เที่ยว) ที่ใช้ช่วยแบ่งเที่ยวเมื่อยังไม่รู้ความจุของรถคันนั้น */
+  defaultCapacity: function () {
+    var n = Settings.num('DEFAULT_TRUCK_CAPACITY', 30);
+    return n > 0 && n <= 200 ? n : 30;
+  },
+
+  /** แผนเที่ยวรถที่เก็บไว้กับออเดอร์ (ก่อนปล่อยคิว) */
+  plan: function (order) {
+    try {
+      var a = JSON.parse(order.trips_json || '[]');
+      return isArray_(a) ? a : [];
+    } catch (e) {
+      return [];
+    }
+  },
+
+  /** แถวเที่ยวรถจริงของออเดอร์ (หลังปล่อยคิว) เรียงตามลำดับเที่ยว — ไม่รวมเที่ยวที่ยกเลิก */
+  rows: function (orderId) {
+    return Db.where(SHEET.PICKUPS, function (r) {
+      return String(r.order_id) === String(orderId) && r.pickup_status !== 'CANCELLED';
+    }).sort(function (a, b) { return tripNo_(a) - tripNo_(b); });
+  },
+
+  /**
+   * ตรวจและจัดรูปแผนเที่ยวรถที่ส่งเข้ามา
+   *   req   : [{ truck_plate, driver_name, driver_phone, product_id, qty, capacity }]
+   *   lines : รายการสินค้าของออเดอร์ [{ product_id, product_name, unit, quantity }]
+   *   base  : รถหลักของออเดอร์ (ใช้เมื่อเที่ยวนั้นไม่ได้ระบุรถ)
+   *   strict: true = ยอดรวมของแต่ละชนิดหินต้องเท่ากับที่สั่ง (ลูกค้าจัดเอง)
+   * คืน { trips: [...], mismatch: [ข้อความยอดไม่ตรง] }
+   */
+  normalizePlan: function (req, lines, base, strict) {
+    var list = isArray_(req) ? req : [];
+    var out = { trips: [], mismatch: [] };
+    if (!list.length) return out;
+    var max = this.maxPerOrder();
+    if (list.length > max) fail_('BAD_INPUT', 'แบ่งได้สูงสุด ' + max + ' เที่ยวต่อออเดอร์ กรุณาแยกออเดอร์ หรือติดต่อแอดมิน');
+    base = base || {};
+    var byId = {};
+    lines.forEach(function (l) { byId[String(l.product_id)] = l; });
+    var basePlate = str_(base.truck_plate, 30);
+    var sum = {};
+    out.trips = list.map(function (t, i) {
+      t = t || {};
+      var no = i + 1;
+      var plate = str_(t.truck_plate, 30) || basePlate;
+      if (!plate) fail_('BAD_INPUT', 'กรุณากรอกทะเบียนรถของเที่ยวที่ ' + no);
+      var line = t.product_id ? byId[String(t.product_id)] : (lines.length === 1 ? lines[0] : null);
+      if (!line) fail_('BAD_INPUT', 'เที่ยวที่ ' + no + ' ยังไม่ได้เลือกชนิดหิน (หรือเป็นหินที่ไม่มีในออเดอร์นี้)');
+      var q = round2_(t.qty);
+      if (!(q > 0)) fail_('BAD_INPUT', 'กรุณากรอกจำนวนหินของเที่ยวที่ ' + no);
+      if (q > 200) fail_('BAD_INPUT', 'เที่ยวที่ ' + no + ' บรรทุกเกิน 200 ' + line.unit + ' กรุณาตรวจสอบ');
+      sum[line.product_id] = round2_((sum[line.product_id] || 0) + q);
+      var same = normalizePlate_(plate) === normalizePlate_(basePlate);
+      var cap = round2_(t.capacity);
+      var trip = {
+        no: no, truck_plate: plate,
+        driver_name: str_(t.driver_name, 80) || (same ? str_(base.driver_name, 80) : ''),
+        driver_phone: normalizePhone_(t.driver_phone) || (same ? normalizePhone_(base.driver_phone) : ''),
+        product_id: line.product_id, product_name: line.product_name, unit: line.unit, qty: q
+      };
+      if (cap > 0 && cap <= 200) trip.capacity = cap;
+      if (t.pickup_id) trip.pickup_id = str_(t.pickup_id, 40);
+      return trip;
+    });
+    lines.forEach(function (l) {
+      var s = sum[l.product_id] || 0;
+      if (Math.abs(s - num_(l.quantity)) > 0.005) {
+        out.mismatch.push(l.product_name + ' จัดลงเที่ยวรถ ' + qty_(s) + ' ' + l.unit + ' แต่สั่ง ' + qty_(l.quantity) + ' ' + l.unit);
+      }
+    });
+    if (strict && out.mismatch.length) {
+      fail_('BAD_INPUT', 'แผนเที่ยวรถยังไม่ครบตามที่สั่ง: ' + out.mismatch.join(' / ') + ' กรุณาจัดให้ครบ');
+    }
+    return out;
+  },
+
+  /** รูปแบบที่เก็บลง Orders.trips_json */
+  toPlanJson: function (trips) {
+    return JSON.stringify(trips.map(function (t, i) {
+      var o = {
+        no: t.no || (i + 1), truck_plate: t.truck_plate || '', driver_name: t.driver_name || '', driver_phone: t.driver_phone || '',
+        product_id: t.product_id || '', product_name: t.product_name || '', unit: t.unit || '', qty: num_(t.qty)
+      };
+      if (t.capacity) o.capacity = num_(t.capacity);
+      return o;
+    }));
+  },
+
+  /** สร้างแถวเที่ยวรถใน Quarry_Pickups เมื่อปล่อยคิว (เรียกซ้ำได้ — มีแล้วไม่สร้างใหม่) */
+  ensureRows: function (order) {
+    var existing = this.rows(order.order_id);
+    if (existing.length) return existing;
+    var self = this;
+    return withLock_(function () {
+      var again = self.rows(order.order_id);
+      if (again.length) return again;
+      var plan = order.delivery_type === DELIVERY.STORE_DELIVERY ? [] : self.plan(order);
+      if (plan.length < 2) {
+        plan = [{ truck_plate: order.truck_plate, driver_name: order.driver_name, driver_phone: order.driver_phone }];
+      }
+      return plan.map(function (t, i) {
+        return Db.insert(SHEET.PICKUPS, {
+          pickup_id: newId_('PKU'), order_id: order.order_id, quarry_id: order.quarry_id,
+          truck_plate: t.truck_plate || order.truck_plate, driver_name: t.driver_name || '', driver_phone: t.driver_phone || '',
+          pickup_status: 'SCHEDULED', trip_no: i + 1,
+          product_id: t.product_id || '', product_name: t.product_name || '',
+          planned_qty: t.product_id ? num_(t.qty) : '', unit: t.unit || ''
+        });
+      });
+    });
+  },
+
+  /**
+   * รายการเที่ยวรถของออเดอร์ในรูปแบบเดียวกันทุกช่วง
+   *   หลังปล่อยคิว = จากแถวจริง | ก่อนปล่อยคิว = จากแผน (สถานะ PLANNED) | ไม่มีแผน = เที่ยวเดียวทั้งออเดอร์
+   */
+  list: function (order) {
+    var rows = this.rows(order.order_id);
+    if (rows.length) {
+      return rows.map(function (r) {
+        return {
+          pickup_id: r.pickup_id, trip_no: tripNo_(r), truck_plate: r.truck_plate || order.truck_plate,
+          driver_name: r.driver_name || '', driver_phone: r.driver_phone || '',
+          product_id: r.product_id || '', product_name: r.product_name || '',
+          planned_qty: hasValue_(r.planned_qty) ? num_(r.planned_qty) : '', unit: r.unit || '',
+          status: r.pickup_status || 'SCHEDULED', row: r
+        };
+      });
+    }
+    var plan = order.delivery_type === DELIVERY.STORE_DELIVERY ? [] : this.plan(order);
+    if (plan.length > 1) {
+      return plan.map(function (t, i) {
+        return {
+          pickup_id: '', trip_no: i + 1, truck_plate: t.truck_plate || order.truck_plate,
+          driver_name: t.driver_name || '', driver_phone: t.driver_phone || '',
+          product_id: t.product_id || '', product_name: t.product_name || '',
+          planned_qty: num_(t.qty), unit: t.unit || '', capacity: t.capacity || '', status: 'PLANNED', row: null
+        };
+      });
+    }
+    return [{
+      pickup_id: '', trip_no: 1, truck_plate: order.truck_plate, driver_name: order.driver_name || '',
+      driver_phone: order.driver_phone || '', product_id: '', product_name: '', planned_qty: '', unit: '',
+      status: 'PLANNED', row: null
+    }];
+  },
+
+  count: function (order) {
+    var rows = this.rows(order.order_id);
+    if (rows.length) return rows.length;
+    var n = order.delivery_type === DELIVERY.STORE_DELIVERY ? 0 : this.plan(order).length;
+    return n > 1 ? n : 1;
+  },
+
+  label: function (tripNo, count) {
+    return 'เที่ยว ' + tripNo + '/' + count;
+  },
+
+  /** ข้อความทะเบียนรถของทั้งออเดอร์ เช่น "3 เที่ยว: 70-1234 กทม ×2, 82-5678 สบ" (เที่ยวเดียว = ทะเบียนรถ) */
+  truckText: function (order) {
+    var trips = this.list(order);
+    if (trips.length < 2) return trips[0].truck_plate || order.truck_plate || '';
+    var n = {}, keys = [];
+    trips.forEach(function (t) {
+      var k = normalizePlate_(t.truck_plate) || '-';
+      if (!n[k]) { n[k] = { plate: t.truck_plate || '-', count: 0 }; keys.push(k); }
+      n[k].count++;
+    });
+    return trips.length + ' เที่ยว: ' + keys.map(function (k) { return n[k].plate + (n[k].count > 1 ? ' ×' + n[k].count : ''); }).join(', ');
+  },
+
+  /** รายการหินของเที่ยวนี้ (เที่ยวเดียวทั้งออเดอร์ = ทุกรายการของออเดอร์) */
+  itemsOf: function (trip, orderItems) {
+    if (!trip.product_id) {
+      return (orderItems || []).map(function (it) {
+        return { product_name: it.product_name, size_spec: it.size_spec, quantity: num_(it.quantity), unit: it.unit };
+      });
+    }
+    var src = (orderItems || []).filter(function (it) { return String(it.product_id) === String(trip.product_id); })[0] || {};
+    return [{
+      product_name: trip.product_name || src.product_name || '', size_spec: src.size_spec || '',
+      quantity: num_(trip.planned_qty), unit: trip.unit || src.unit || ''
+    }];
+  },
+
+  itemsText: function (trip, orderItems) {
+    return this.itemsOf(trip, orderItems).map(function (it) { return it.product_name + ' ' + qty_(it.quantity) + ' ' + it.unit; }).join(', ');
+  },
+
+  /** สถานะของเที่ยวรถ แปลงเป็นค่าเดียวกับสถานะออเดอร์ (หน้าโรงโม่/บัตรคิวใช้ตัดสินปุ่มที่แสดง) */
+  asOrderStatus: function (order, trip, multi) {
+    if (!multi || !trip.row) return order.order_status;
+    var s = trip.status;
+    if (s === 'COMPLETED') return STATUS.COMPLETED;
+    if (s === 'OUT_FOR_DELIVERY') return STATUS.OUT_FOR_DELIVERY;
+    if (s === 'AT_QUARRY' || s === 'LOADING') return STATUS.AT_QUARRY_LOADING;
+    return STATUS.PICKUP_ISSUED;
+  },
+
+  /**
+   * เลือกเที่ยวรถที่เหตุการณ์นี้กระทำ
+   *   ref.pickup_id / ref.trip_no ระบุเที่ยวตรง ๆ — ถ้าไม่ระบุ ระบบเลือกให้เฉพาะเมื่อไม่กำกวม
+   */
+  pick: function (order, ref, event) {
+    ref = ref || {};
+    var rows = this.ensureRows(order);
+    var hit;
+    if (ref.pickup_id) {
+      hit = rows.filter(function (r) { return String(r.pickup_id) === String(ref.pickup_id); })[0];
+      if (!hit) fail_('NOT_FOUND', 'ไม่พบเที่ยวรถนี้ในออเดอร์ (อาจถูกแก้แผนเที่ยวรถแล้ว) กรุณารีเฟรช');
+      return hit;
+    }
+    if (ref.trip_no) {
+      hit = rows.filter(function (r) { return tripNo_(r) === Math.round(num_(ref.trip_no)); })[0];
+      if (!hit) fail_('NOT_FOUND', 'ออเดอร์นี้ไม่มีเที่ยวที่ ' + Math.round(num_(ref.trip_no)));
+      return hit;
+    }
+    if (rows.length === 1) return rows[0];
+    function inStatus(list) { return rows.filter(function (r) { return list.indexOf(r.pickup_status) >= 0; }); }
+    var cand;
+    if (event === 'ON_WEIGHBRIDGE_DONE') {
+      cand = inStatus(['LOADING']);
+      if (!cand.length) cand = inStatus(['AT_QUARRY']);
+      if (cand.length === 1) return cand[0];
+      fail_('BAD_INPUT', 'ออเดอร์นี้มีหลายเที่ยว กรุณาเลือกเที่ยวรถที่จะปล่อย');
+    }
+    if (event === 'ON_DRIVER_EN_ROUTE') cand = inStatus(['SCHEDULED']);
+    else {
+      cand = inStatus(['AT_QUARRY']);
+      if (!cand.length) cand = inStatus(['DRIVER_EN_ROUTE']);
+      if (!cand.length) cand = inStatus(['SCHEDULED']);
+    }
+    return cand[0] || rows[rows.length - 1];
+  },
+
+  /** ข้อมูลย่อของเที่ยวรถสำหรับใช้ในข้อความแจ้งเตือน/ประวัติ */
+  snapshot: function (order, row) {
+    var rows = this.rows(order.order_id);
+    var done = rows.filter(function (r) { return TRIP_DONE.indexOf(r.pickup_status) >= 0; }).length;
+    var multi = rows.length > 1;
+    return {
+      pickup_id: row.pickup_id, trip_no: tripNo_(row), trip_count: rows.length, multi: multi, done: done,
+      left: rows.length - done, truck_plate: row.truck_plate || order.truck_plate || '',
+      label: multi ? this.label(tripNo_(row), rows.length) : '',
+      ref_id: hasValue_(row.trip_no) ? row.pickup_id : ''   // แถวรุ่นเก่า (ไม่มี trip_no) ใช้เอกสารแบบไม่ผูกเที่ยวเหมือนเดิม
+    };
+  },
+
+  /** น้ำหนักสุทธิรวมของทุกเที่ยวที่ชั่งแล้ว */
+  netTotal: function (orderId) {
+    var total = 0, any = false;
+    this.rows(orderId).forEach(function (r) {
+      if (hasValue_(r.weighbridge_weight)) { total += num_(r.weighbridge_weight); any = true; }
+    });
+    return any ? round2_(total) : '';
+  },
+
+  /**
+   * แอดมินแก้แผนเที่ยวรถ (เรียกภายใน Lock)
+   *   - ก่อนปล่อยคิว: เขียนแผนใหม่ลง Orders.trips_json
+   *   - หลังปล่อยคิว: เที่ยวที่รถเข้าโรงโม่แล้วคงเดิม เที่ยวที่เหลือแก้/เพิ่ม/ยกเลิกได้
+   * คืน { trip_count, mismatch[], all_done }
+   */
+  replan: function (order, reqTrips, allowMismatch) {
+    var self = this;
+    var items = orderItems_(order.order_id);
+    var lines = items.map(function (it) {
+      return { product_id: it.product_id, product_name: it.product_name, unit: it.unit, quantity: num_(it.quantity) };
+    });
+    var base = { truck_plate: order.truck_plate, driver_name: order.driver_name, driver_phone: order.driver_phone };
+    var rows = this.rows(order.order_id);
+    var locked = rows.filter(function (r) { return TRIP_LOCKED.indexOf(r.pickup_status) >= 0; });
+    var editable = rows.filter(function (r) { return TRIP_LOCKED.indexOf(r.pickup_status) < 0; });
+    var lockedIds = {};
+    locked.forEach(function (r) { lockedIds[String(r.pickup_id)] = true; });
+    var req = (isArray_(reqTrips) ? reqTrips : []).filter(function (t) { return !(t && t.pickup_id && lockedIds[String(t.pickup_id)]); });
+
+    // ---- กลับเป็น "เที่ยวเดียวทั้งออเดอร์" ----
+    var whole = !locked.length && req.length <= 1;
+    var plan;
+    var mismatch = [];
+    if (whole) {
+      var one = req[0] || {};
+      plan = [{
+        no: 1, truck_plate: str_(one.truck_plate, 30) || base.truck_plate,
+        driver_name: one.truck_plate ? str_(one.driver_name, 80) : (base.driver_name || ''),
+        driver_phone: one.truck_plate ? normalizePhone_(one.driver_phone) : (base.driver_phone || ''),
+        product_id: '', product_name: '', unit: '', qty: '',
+        pickup_id: one.pickup_id ? str_(one.pickup_id, 40) : (editable[0] ? editable[0].pickup_id : '')
+      }];
+      if (!plan[0].truck_plate) fail_('BAD_INPUT', 'กรุณากรอกทะเบียนรถ');
+    } else {
+      var wholeLocked = locked.filter(function (r) { return !r.product_id; })[0];
+      if (wholeLocked && lines.length > 1) {
+        fail_('INVALID_TRANSITION', 'รถของออเดอร์นี้เข้าโรงโม่แล้วแบบเที่ยวเดียว (มีหินหลายชนิด) จึงแบ่งเที่ยวเพิ่มไม่ได้');
+      }
+      var norm = this.normalizePlan(req, lines, base, false);
+      plan = norm.trips;
+      // ยอดรวม = เที่ยวที่ล็อกแล้ว (ตามแผน) + เที่ยวที่จัดใหม่
+      var sum = {};
+      plan.forEach(function (t) { sum[t.product_id] = round2_((sum[t.product_id] || 0) + num_(t.qty)); });
+      locked.forEach(function (r) {
+        if (r.product_id) sum[r.product_id] = round2_((sum[r.product_id] || 0) + num_(r.planned_qty));
+      });
+      if (wholeLocked) {
+        // รถคันแรกเข้าโรงโม่แล้วโดยไม่ได้แบ่งเที่ยว → เที่ยวนั้นรับ "ส่วนที่เหลือ" จากเที่ยวที่เพิ่มใหม่
+        var rest = round2_(num_(lines[0].quantity) - (sum[lines[0].product_id] || 0));
+        if (rest <= 0) fail_('BAD_INPUT', 'เที่ยวที่เพิ่มใหม่รวมกันเกินจำนวนที่สั่งแล้ว (รถคันแรกเข้าโรงโม่อยู่) กรุณาลดจำนวน');
+        Db.update(SHEET.PICKUPS, 'pickup_id', wholeLocked.pickup_id, {
+          trip_no: tripNo_(wholeLocked), product_id: lines[0].product_id, product_name: lines[0].product_name,
+          unit: lines[0].unit, planned_qty: rest
+        });
+        sum[lines[0].product_id] = round2_((sum[lines[0].product_id] || 0) + rest);
+      }
+      lines.forEach(function (l) {
+        var s = sum[l.product_id] || 0;
+        if (Math.abs(s - num_(l.quantity)) > 0.005) {
+          mismatch.push(l.product_name + ' จัดลงเที่ยวรถรวม ' + qty_(s) + ' ' + l.unit + ' แต่สั่ง ' + qty_(l.quantity) + ' ' + l.unit);
+        }
+      });
+      if (mismatch.length && !allowMismatch) {
+        fail_('TRIP_SUM_MISMATCH', 'แผนเที่ยวรถไม่เท่ากับที่สั่ง: ' + mismatch.join(' / '));
+      }
+      if (!plan.length && !locked.length) fail_('BAD_INPUT', 'ต้องมีอย่างน้อย 1 เที่ยว');
+      if (plan.length + locked.length > this.maxPerOrder()) {
+        fail_('BAD_INPUT', 'แบ่งได้สูงสุด ' + this.maxPerOrder() + ' เที่ยวต่อออเดอร์');
+      }
+    }
+
+    var patch = { updated_at: nowStr_() };
+    if (!rows.length) {
+      // ---- ยังไม่ปล่อยคิว: เก็บเป็นแผน ----
+      var multi = !whole && plan.length > 1;
+      patch.trips_json = multi ? this.toPlanJson(plan) : '';
+      patch.trip_count = multi ? plan.length : 1;
+      patch.truck_plate = plan[0].truck_plate;
+      patch.driver_name = plan[0].driver_name || '';
+      patch.driver_phone = plan[0].driver_phone || '';
+      Db.update(SHEET.ORDERS, 'order_id', order.order_id, patch);
+      return { trip_count: patch.trip_count, mismatch: mismatch, all_done: false };
+    }
+
+    // ---- ปล่อยคิวแล้ว: ปรับแถวจริง ----
+    var used = {};
+    locked.forEach(function (r) { used[tripNo_(r)] = true; });
+    var next = 1;
+    function takeNo() { while (used[next]) next++; used[next] = true; return next; }
+    var editableBy = {};
+    editable.forEach(function (r) { editableBy[String(r.pickup_id)] = r; });
+    var kept = {};
+    plan.forEach(function (t) {
+      var no = takeNo();
+      var fields = {
+        truck_plate: t.truck_plate, driver_name: t.driver_name || '', driver_phone: t.driver_phone || '', trip_no: no,
+        product_id: t.product_id || '', product_name: t.product_name || '',
+        planned_qty: t.product_id ? num_(t.qty) : '', unit: t.unit || ''
+      };
+      var target = t.pickup_id ? editableBy[String(t.pickup_id)] : null;
+      if (target && !kept[target.pickup_id]) {
+        kept[target.pickup_id] = true;
+        if (normalizePlate_(target.truck_plate) !== normalizePlate_(t.truck_plate) && target.pickup_status === 'DRIVER_EN_ROUTE') {
+          fields.pickup_status = 'SCHEDULED';   // เปลี่ยนรถ → รถคันใหม่ยังไม่ได้ออกเดินทาง
+          fields.en_route_at = '';
+        }
+        Db.update(SHEET.PICKUPS, 'pickup_id', target.pickup_id, fields);
+      } else {
+        fields.pickup_id = newId_('PKU');
+        fields.order_id = order.order_id;
+        fields.quarry_id = order.quarry_id;
+        fields.pickup_status = 'SCHEDULED';
+        Db.insert(SHEET.PICKUPS, fields);
+      }
+    });
+    editable.forEach(function (r) {
+      if (!kept[r.pickup_id]) Db.update(SHEET.PICKUPS, 'pickup_id', r.pickup_id, { pickup_status: 'CANCELLED' });
+    });
+    var active = this.rows(order.order_id);
+    // ความจุรถที่ลูกค้าเคยระบุ (เก็บในแผนเดิม) ยังจำไว้ตามทะเบียน
+    var capBy = {};
+    this.plan(order).concat(plan).forEach(function (t) { if (t.capacity) capBy[normalizePlate_(t.truck_plate)] = t.capacity; });
+    patch.trip_count = active.length;
+    patch.trips_json = active.length > 1 || active[0].product_id ? this.toPlanJson(active.map(function (r) {
+      return {
+        no: tripNo_(r), truck_plate: r.truck_plate, driver_name: r.driver_name, driver_phone: r.driver_phone,
+        product_id: r.product_id, product_name: r.product_name, unit: r.unit, qty: r.planned_qty,
+        capacity: capBy[normalizePlate_(r.truck_plate)] || ''
+      };
+    })) : '';
+    patch.truck_plate = active[0].truck_plate || order.truck_plate;
+    patch.driver_name = active[0].driver_name || '';
+    patch.driver_phone = active[0].driver_phone || '';
+    Db.update(SHEET.ORDERS, 'order_id', order.order_id, patch);
+    return {
+      trip_count: active.length, mismatch: mismatch,
+      all_done: active.every(function (r) { return TRIP_DONE.indexOf(r.pickup_status) >= 0; })
+    };
+  }
+};
 
 
 /* ===================== tools/demo-seed.js ===================== */
@@ -6508,7 +8140,7 @@ Urls.driveImage = function (id) {
   return c && c.indexOf('data:image/') === 0 ? c : '';
 };
 
-var DEMO_SCHEMA_VERSION = '3';   // เพิ่มเลขเมื่อ SCHEMA หรือ seedSettings_ มีรายการใหม่
+var DEMO_SCHEMA_VERSION = '5';   // เพิ่มเลขเมื่อ SCHEMA หรือ seedSettings_ มีรายการใหม่
 function resetCaches_() { Db._ss = null; Db.reset(); Secrets._cache = null; Api._routes = null; }
 
 root.WPAT_DEMO = {

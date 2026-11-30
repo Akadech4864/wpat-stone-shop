@@ -41,7 +41,14 @@
     OUT_FOR_DELIVERY: ['ออกจัดส่ง', 'blue']
   };
   var TABS = [['today', 'วันนี้'], ['upcoming', 'ล่วงหน้า'], ['done', 'เสร็จแล้ว']];
-  var CODE_RE = /WP-\d{6}-[A-Z0-9]{4,8}/i;
+  var NEEDS_COLLECT_LABEL = 'ชั่งแล้ว รอเก็บเงิน';
+  var CODE_RE = /WP-\d{6}-[A-Z0-9]{4,8}(\/\d{1,2})?/i;   // QR ของออเดอร์หลายเที่ยวเป็น "รหัส/เลขเที่ยว"
+  /** 1 คิว = รถ 1 เที่ยว — ออเดอร์หลายเที่ยวมีหลายคิว จึงใช้รหัสเที่ยว (pickup_id) เป็นตัวระบุ */
+  function keyOf(v) { return String(v.pickup_id || v.order_id); }
+  function tripBadge(v) {
+    return v.trip_count > 1 ? '<span class="wp-badge wp-badge-navy num" style="font-size:.85rem;padding:.25rem .7rem">เที่ยว ' + E(v.trip_no) + '/' + E(v.trip_count) + '</span>' : '';
+  }
+  function tripArgs(v, extra) { var a = extra || {}; a.order_id = v.order_id; if (v.pickup_id) a.pickup_id = v.pickup_id; return a; }
 
   var st = { user: null, tab: 'today', queue: null, loading: false, lookup: null };
   var scan = { instance: null, open: false, busy: false, lib: null, lastBad: 0 };
@@ -92,16 +99,17 @@
     var found = null;
     if (st.queue) {
       ['today', 'upcoming', 'done'].forEach(function (k) {
-        (st.queue[k] || []).forEach(function (v) { if (String(v.order_id) === String(id)) found = v; });
+        (st.queue[k] || []).forEach(function (v) { if (keyOf(v) === String(id)) found = v; });
       });
     }
-    if (!found && st.lookup && String(st.lookup.order_id) === String(id)) found = st.lookup;
+    if (!found && st.lookup && keyOf(st.lookup) === String(id)) found = st.lookup;
     return found;
   }
 
   /* ---------------- ชิ้นส่วนการ์ดคิว ---------------- */
   function pickupBadge(v) {
     var m = PICKUP_META[v.pickup_status] || [v.pickup_status || '-', 'slate'];
+    if (v.needs_collect) m = [NEEDS_COLLECT_LABEL, 'red'];
     return '<span class="wp-badge wp-badge-' + m[1] + '" style="font-size:.85rem;padding:.25rem .7rem">' + E(m[0]) + '</span>';
   }
   function itemsHtml(v) {
@@ -120,10 +128,38 @@
     return '<div class="q-weights" style="margin-top:.7rem">' + cell('น้ำหนักเข้า', v.weight_in) + cell('น้ำหนักออก', v.weight_out) +
       cell('น้ำหนักสุทธิ', v.weighbridge_weight, 'net') + '</div>';
   }
+  /* ---------------- เงิน: เที่ยวนี้ต้องเก็บเงินจากคนขับหรือไม่ ----------------
+     pay.mode: PAID = ชำระแล้ว | COLLECT = ต้องเก็บ (est = ประมาณก่อนชั่ง, due = ยอดจริงหลังชั่ง) | ACCOUNT = ลูกค้าเงินฝาก ไม่ต้องเก็บ
+     ตัวเลขมีเฉพาะเที่ยวที่ต้องเก็บเงิน และเฉพาะเมื่อร้านให้โรงโม่เป็นผู้เก็บ */
+  function payBox(bg, line, ink, title, sub) {
+    return '<div style="margin-top:.7rem;background:' + bg + ';border:1px solid ' + line + ';border-radius:.8rem;padding:.55rem .75rem;color:' + ink + '">' +
+      '<div style="font-weight:700;font-size:1.02rem">' + title + '</div>' + (sub ? '<div style="font-size:.86rem;margin-top:.1rem">' + sub + '</div>' : '') + '</div>';
+  }
+  function bigBaht(n) { return '<span class="font-display num" style="font-size:1.35rem">' + E(WPUI.money(n)) + '</span> บาท'; }
+  function payHtml(v) {
+    var p = v.pay;
+    if (!p) return '';
+    if (p.mode === 'ACCOUNT') return payBox('#EFF6FF', '#BFDBFE', '#1E40AF', '💳 ลูกค้าเงินฝาก / เครดิต', 'ไม่ต้องเก็บเงินที่โรงโม่ — ระบบตัดยอดให้เอง');
+    if (p.mode === 'PAID') {
+      return hasVal(p.collected)
+        ? payBox('#F0FDF4', '#BBF7D0', '#166534', '✅ เก็บเงินแล้ว ' + E(WPUI.money(p.collected)) + ' บาท', p.method_label ? E(p.method_label) : '')
+        : payBox('#F0FDF4', '#BBF7D0', '#166534', '✅ ชำระเงินแล้ว', 'ไม่ต้องเก็บเงินจากคนขับ');
+    }
+    if (p.weighed) {
+      return hasVal(p.due)
+        ? payBox('#FEF2F2', '#FECACA', '#991B1B', '💵 ต้องเก็บเงินจากคนขับ ' + bigBaht(p.due), 'คิดตามน้ำหนักที่ชั่งได้จริง — รับเงินแล้วกด “รับเงินแล้ว”')
+        : payBox('#FEF2F2', '#FECACA', '#991B1B', '💵 ลูกค้ายังไม่ชำระเงิน', 'แจ้งแอดมินให้ยืนยันรับเงินก่อนปล่อยรถ');
+    }
+    return hasVal(p.est)
+      ? payBox('#FFFBEB', '#FDE68A', '#92400E', '💵 เก็บเงินเมื่อรับหิน', 'ประมาณ ' + E(WPUI.money(p.est)) + ' บาท — ยอดจริงคิดตามน้ำหนักที่ชั่งได้')
+      : payBox('#FFFBEB', '#FDE68A', '#92400E', '💵 ลูกค้ายังไม่ชำระเงิน', 'ชั่งน้ำหนักแล้วแจ้งแอดมินเรื่องการชำระ');
+  }
+
   function actionsHtml(v) {
     function b(act, style, label) {
-      return '<button type="button" class="wp-btn wp-btn-' + style + ' q-btn" data-act="' + act + '" data-id="' + E(v.order_id) + '">' + label + '</button>';
+      return '<button type="button" class="wp-btn wp-btn-' + style + ' q-btn" data-act="' + act + '" data-id="' + E(keyOf(v)) + '">' + label + '</button>';
     }
+    if (v.needs_collect) return b('collect', 'gold', '💵 รับเงินแล้ว ' + E(WPUI.money(v.pay.due)) + ' บาท');
     if (v.order_status === 'PICKUP_ISSUED') return b('checkin', 'gold', '🚛 รับรถเข้าตักหิน');
     if (v.order_status === 'AT_QUARRY_LOADING') {
       if (v.pickup_status === 'AT_QUARRY') return b('checkin', 'primary', '⛏️ เริ่มตักหิน') + b('complete', 'outline', '⚖️ กรอกน้ำหนัก / ปล่อยรถ');
@@ -150,9 +186,11 @@
       '</div></div>' +
       '<div class="flex items-center gap-3 flex-wrap" style="margin-top:.7rem">' +
       '<span class="wp-plate" style="font-size:1.3rem">' + E(v.truck_plate || 'ไม่ระบุทะเบียน') + '</span>' +
+      tripBadge(v) +
       '<span class="wp-muted num" style="font-size:.88rem">' + E(v.tracking_code) + '</span></div>' +
       '<div style="margin-top:.5rem;font-size:1.08rem;font-weight:600">' + E(v.customer_name || '-') + '</div>' +
       itemsHtml(v) +
+      payHtml(v) +
       ((v.driver_name || tel) ? '<div class="flex items-center gap-2 flex-wrap" style="margin-top:.6rem">' + WPUI.icon('user') +
         '<span>' + E(v.driver_name || 'คนขับ') + '</span>' +
         (tel ? '<a class="wp-btn wp-btn-outline wp-btn-sm" style="min-height:44px" href="' + E(tel) + '">' + WPUI.icon('phone') + ' ' + E(v.driver_phone) + '</a>' : '') +
@@ -167,7 +205,7 @@
         '</div>' : '');
   }
   function cardHtml(v) {
-    var accent = v.order_status === 'AT_QUARRY_LOADING' ? 'var(--gold)' : (v.is_late ? '#DC2626' : 'var(--navy)');
+    var accent = v.needs_collect ? '#DC2626' : (v.order_status === 'AT_QUARRY_LOADING' ? 'var(--gold)' : (v.is_late ? '#DC2626' : 'var(--navy)'));
     var actions = actionsHtml(v);
     return '<article class="wp-card wp-card-pad" style="border-left:6px solid ' + accent + '">' + cardInner(v) +
       (actions ? '<div class="flex gap-2 flex-wrap" style="margin-top:.9rem">' + actions + '</div>' : '') + '</article>';
@@ -250,6 +288,8 @@
       return;
     }
     var rows = q[st.tab] || [];
+    var collectBar = (st.tab === 'today' && s.collect > 0)
+      ? '<div class="wp-alert wp-alert-danger" style="font-weight:600">💵 มี ' + E(s.collect) + ' คันชั่งน้ำหนักแล้ว รอเก็บเงินจากคนขับ</div>' : '';
     if (!rows.length) {
       var emptyText = {
         today: ['🚛', 'ยังไม่มีคิวรถวันนี้', 'เมื่อมีออเดอร์ที่ออกใบสั่งของแล้ว คิวจะขึ้นที่นี่อัตโนมัติ'],
@@ -258,7 +298,7 @@
       }[st.tab];
       listEl.innerHTML = '<div class="wp-card">' + WPUI.empty(emptyText[0], emptyText[1], emptyText[2]) + '</div>';
     } else {
-      listEl.innerHTML = rows.map(cardHtml).join('');
+      listEl.innerHTML = collectBar + rows.map(cardHtml).join('');
     }
     var now = new Date();
     document.getElementById('q-updated').textContent = 'อัปเดตล่าสุด ' + ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2) +
@@ -295,11 +335,74 @@
   function doAct(act, v) {
     if (act === 'checkin') openCheckin(v);
     else if (act === 'complete') openComplete(v);
+    else if (act === 'collect') openCollect(v);
+  }
+
+  /* ---------------- รับเงินจากคนขับหลังชั่งหนัก (ลูกค้าจ่ายที่โรงโม่ / จ่ายส่วนต่างน้ำหนัก) ---------------- */
+  function openCollect(v) {
+    var due = Number(v.pay && v.pay.due) || 0;
+    var method = 'CASH';
+    function mBtn(val, label) {
+      return '<button type="button" class="wp-btn ' + (val === 'CASH' ? 'wp-btn-primary' : 'wp-btn-outline') + '" data-method="' + val + '" aria-pressed="' + (val === 'CASH') + '" style="min-height:54px;font-size:1.05rem">' + label + '</button>';
+    }
+    var m = WPUI.modal({
+      title: 'รับเงินจากคนขับ',
+      html: summaryBox(v) +
+        '<div style="background:var(--navy);border-radius:1rem;padding:.9rem;text-align:center;margin-bottom:1rem">' +
+        '<div style="font-size:.88rem;color:#CBD5E1">ยอดที่ต้องเก็บ' + (hasVal(v.weighbridge_weight) ? ' • ชั่งได้ ' + E(WPUI.qty(v.weighbridge_weight)) + ' ตัน' : '') + '</div>' +
+        '<div class="font-display num" style="font-size:2.4rem;font-weight:700;color:var(--gold);line-height:1.15">' + E(WPUI.money(due)) + '</div>' +
+        '<div style="font-size:.85rem;color:#CBD5E1">บาท (รวมภาษีมูลค่าเพิ่มแล้ว)</div></div>' +
+        '<div class="wp-field"><span class="wp-label">รับเงินแบบไหน</span><div class="grid grid-cols-2 gap-2">' + mBtn('CASH', '💵 เงินสด') + mBtn('TRANSFER', '📱 เงินโอน') + '</div>' +
+        '<div class="wp-help" id="co-help">รับเงินสดครบแล้วจึงกดยืนยัน</div></div>' +
+        '<div class="wp-field"><label class="wp-label" for="co-amt">จำนวนเงินที่รับ (บาท)</label>' +
+        '<input class="wp-input" id="co-amt" inputmode="decimal" autocomplete="off" value="' + E(due.toFixed(2)) + '" style="font-size:1.25rem;min-height:54px">' +
+        '<div class="wp-help">ถ้ารับได้ไม่ครบให้แก้ตัวเลข — ส่วนที่ค้างระบบจะแจ้งแอดมินให้ตามเก็บ</div></div>' +
+        '<div class="wp-alert wp-alert-danger" id="co-err" hidden></div>',
+      footer: '<button type="button" class="wp-btn wp-btn-outline" data-no style="min-height:52px">ยังไม่ได้รับ</button>' +
+        '<button type="button" class="wp-btn wp-btn-gold q-btn" data-yes>✅ ยืนยันรับเงินแล้ว</button>'
+    });
+    var err = m.body.querySelector('#co-err');
+    var amtEl = m.body.querySelector('#co-amt');
+    WPUI.qsa('[data-method]', m.body).forEach(function (b) {
+      b.addEventListener('click', function () {
+        method = b.getAttribute('data-method');
+        WPUI.qsa('[data-method]', m.body).forEach(function (x) {
+          var on = x === b;
+          x.classList.toggle('wp-btn-primary', on);
+          x.classList.toggle('wp-btn-outline', !on);
+          x.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        m.body.querySelector('#co-help').textContent = method === 'CASH' ? 'รับเงินสดครบแล้วจึงกดยืนยัน' : 'ดูหน้าจอโอนเงินของคนขับให้ยอดตรง — แอดมินจะตรวจยอดเข้าบัญชีอีกครั้ง';
+      });
+    });
+    m.foot.querySelector('[data-no]').addEventListener('click', function () { m.close(); });
+    m.foot.querySelector('[data-yes]').addEventListener('click', function () {
+      err.hidden = true;
+      var amount = parseTon(amtEl.value);
+      if (amount === null || isNaN(amount) || !(amount > 0) || amount > due + 1) {
+        err.textContent = 'จำนวนเงินต้องมากกว่า 0 และไม่เกินยอดที่ต้องเก็บ (' + WPUI.money(due) + ' บาท)';
+        err.hidden = false;
+        amtEl.focus();
+        return;
+      }
+      WPUI.busy(this, WPAPI.call('quarry.collect', tripArgs(v, { method: method, amount: amount }))).then(function (res) {
+        m.close();
+        var left = res && res.pay && res.pay.mode === 'COLLECT' ? Number(res.pay.due) || 0 : 0;
+        WPUI.toast('รับเงิน ' + WPUI.money(amount) + ' บาท แล้ว' + (left > 0 ? ' • ยังค้างอีก ' + WPUI.money(left) + ' บาท' : ' • ปล่อยรถทะเบียน ' + (v.truck_plate || '') + ' ได้'), 'ok');
+        if (res && res.warning) WPUI.toast(res.warning);
+        load(true);
+      }).catch(function (e) {
+        if (e.code === 'AUTH_REQUIRED') return;
+        err.textContent = e.message || 'บันทึกไม่สำเร็จ กรุณาลองใหม่';
+        err.hidden = false;
+        load(true);
+      });
+    });
   }
 
   function summaryBox(v) {
     return '<div class="wp-alert wp-alert-info" style="margin-bottom:1rem">' +
-      '<div class="flex items-center gap-3 flex-wrap"><span class="wp-plate">' + E(v.truck_plate || '-') + '</span>' +
+      '<div class="flex items-center gap-3 flex-wrap"><span class="wp-plate">' + E(v.truck_plate || '-') + '</span>' + tripBadge(v) +
       '<span class="num wp-muted" style="font-size:.85rem">' + E(v.tracking_code) + '</span></div>' +
       '<div style="margin-top:.35rem;font-weight:600">' + E(v.customer_name || '-') + '</div>' +
       '<div style="font-size:1.05rem">' + E(v.items_text || '') + '</div></div>';
@@ -330,7 +433,7 @@
         input.focus();
         return;
       }
-      var payload = { order_id: v.order_id };
+      var payload = tripArgs(v);
       if (w !== null && w > 0) payload.weight_in = w;
       WPUI.busy(this, WPAPI.call('quarry.checkin', payload)).then(function () {
         m.close();
@@ -451,7 +554,7 @@
       if ((wIn !== null && isNaN(wIn)) || (wOut !== null && isNaN(wOut)) || (net !== null && isNaN(net))) {
         return fail('กรุณากรอกน้ำหนักเป็นตัวเลขหน่วยตัน เช่น 15.32', inEl);
       }
-      var payload = { order_id: v.order_id, notes: m.body.querySelector('#cp-notes').value.trim() };
+      var payload = tripArgs(v, { notes: m.body.querySelector('#cp-notes').value.trim() });
       if (wIn !== null) payload.weight_in = wIn;
       if (wOut !== null) payload.weight_out = wOut;
       if (wIn !== null && wOut !== null) {
@@ -469,9 +572,12 @@
 
       WPUI.busy(this, WPAPI.call('quarry.complete', payload)).then(function (res) {
         m.close();
-        WPUI.toast('ปล่อยรถทะเบียน ' + (v.truck_plate || '') + ' แล้ว • น้ำหนักสุทธิ ' + WPUI.qty(res.weighbridge_weight) + ' ตัน', 'ok');
+        WPUI.toast('ปล่อยรถทะเบียน ' + (v.truck_plate || '') + ' แล้ว • น้ำหนักสุทธิ ' + WPUI.qty(res.weighbridge_weight) + ' ตัน' +
+          (res.trip_count > 1 ? (res.order_completed ? ' • ครบทุกเที่ยวแล้ว' : ' • ออเดอร์นี้ยังเหลือเที่ยวอื่น') : ''), 'ok');
         if (res && res.warning) WPUI.toast(res.warning);
         load(true);
+        // ลูกค้าจ่ายที่โรงโม่: ชั่งเสร็จแล้วไปขั้นรับเงินต่อทันที (ยอดคิดจากน้ำหนักที่เพิ่งบันทึก)
+        if (res && res.needs_collect) { st.lookup = res; openCollect(res); }
       }).catch(function (e) {
         if (e.code === 'AUTH_REQUIRED') return;
         fail(e.message || 'บันทึกไม่สำเร็จ กรุณาลองใหม่');
@@ -495,10 +601,12 @@
     }
   }
 
-  function lookup(code, onFail) {
+  function lookup(code, onFail, pickupId) {
     if (scan.busy) return;
     scan.busy = true;
-    WPAPI.call('quarry.lookup', { code: code }).then(function (v) {
+    var args = { code: code };
+    if (pickupId) args.pickup_id = pickupId;
+    WPAPI.call('quarry.lookup', args).then(function (v) {
       scan.busy = false;
       closeAllModals();
       showLookup(v);
@@ -578,16 +686,35 @@
     var actions = actionsHtml(v);
     var info = '';
     if (!actions) {
-      info = v.order_status === 'COMPLETED' || v.order_status === 'OUT_FOR_DELIVERY'
+      info = v.pay && v.pay.mode === 'COLLECT' && v.pay.weighed
+        ? '<div class="wp-alert wp-alert-warn" style="margin-top:.9rem">คิวนี้ชั่งน้ำหนักแล้ว แต่ลูกค้ายังไม่ชำระเงิน — แจ้งแอดมิน</div>'
+        : v.order_status === 'COMPLETED' || v.order_status === 'OUT_FOR_DELIVERY'
         ? '<div class="wp-alert wp-alert-ok" style="margin-top:.9rem">✅ คิวนี้ชั่งน้ำหนักและปล่อยรถเรียบร้อยแล้ว</div>'
         : '<div class="wp-alert wp-alert-warn" style="margin-top:.9rem">คิวนี้ยังดำเนินการไม่ได้ในขณะนี้</div>';
     }
+    // ออเดอร์หลายเที่ยว: ให้เลือกคันที่อยู่ตรงหน้า (กันกดผิดเที่ยว)
+    var sib = '';
+    if (v.siblings && v.siblings.length > 1) {
+      sib = '<div style="margin-bottom:.9rem;padding-bottom:.8rem;border-bottom:1px solid var(--line)">' +
+        '<div class="font-display" style="font-weight:600;color:var(--navy)">ออเดอร์นี้มี ' + v.siblings.length + ' เที่ยว — ตรวจทะเบียนรถให้ตรงกับคันที่มา</div>' +
+        '<div class="flex gap-2 flex-wrap" style="margin-top:.5rem">' + v.siblings.map(function (s) {
+          var on = String(s.pickup_id) === String(v.pickup_id);
+          var meta = PICKUP_META[s.pickup_status] || [s.pickup_status, 'slate'];
+          return '<button type="button" class="wp-btn ' + (on ? 'wp-btn-primary' : 'wp-btn-outline') + ' wp-btn-sm" style="min-height:48px;text-align:left" data-sib="' + E(s.pickup_id) + '"' +
+            (on ? ' aria-pressed="true"' : '') + '>' + E(s.trip_no) + '. ' + E(s.truck_plate || '-') + ' <span style="font-weight:400;opacity:.85">• ' + E(meta[0]) + '</span></button>';
+        }).join('') + '</div></div>';
+    }
     var m = WPUI.modal({
-      title: 'คิวรถ ' + v.tracking_code,
+      title: 'คิวรถ ' + v.tracking_code + (v.trip_count > 1 ? ' (เที่ยว ' + v.trip_no + '/' + v.trip_count + ')' : ''),
       size: 'lg',
-      html: cardInner(v) + (actions ? '<div class="flex gap-2 flex-wrap" style="margin-top:1rem">' + actions + '</div>' : info)
+      html: sib + cardInner(v) + (actions ? '<div class="flex gap-2 flex-wrap" style="margin-top:1rem">' + actions + '</div>' : info)
     });
     m.body.addEventListener('click', function (ev) {
+      var sb = ev.target.closest('[data-sib]');
+      if (sb) {
+        if (String(sb.getAttribute('data-sib')) !== String(v.pickup_id)) lookup(v.tracking_code, null, sb.getAttribute('data-sib'));
+        return;
+      }
       var b = ev.target.closest('[data-act]');
       if (!b) return;
       m.close();

@@ -40,6 +40,13 @@
   .tl > div::before { content: ''; position: absolute; left: -1.5rem; top: .3rem; width: 10px; height: 10px; border-radius: 50%; background: #0B234A; border: 2px solid #fff; box-shadow: 0 0 0 1px #0B234A; }
   .chart-box { position: relative; height: 280px; min-width: 0; }
   #d-body .grid > * { min-width: 0; }
+  /* เที่ยวรถ */
+  .adm-trip-no { flex: none; width: 1.9rem; height: 1.9rem; border-radius: 999px; background: #0B234A; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: .85rem; }
+  .adm-trip-no.done { background: #15803D; }
+  .adm-trip { border: 1px solid #E2E8F0; border-radius: .8rem; padding: .6rem .7rem; background: #fff; }
+  .adm-trip.locked { background: #F1F5F9; }
+  .adm-trip label { display: block; font-size: .8rem; color: #64748B; }
+  .adm-trip .wp-input, .adm-trip .wp-select { min-height: 40px; padding-top: .3rem; padding-bottom: .3rem; }
 </style>
 </head>
 <body>
@@ -75,6 +82,8 @@
     ON_WEIGHBRIDGE_DONE: 'ชั่งน้ำหนัก / ปล่อยรถ', ON_DELIVERY_POD_UPLOADED: 'ส่งมอบหน้างาน (POD)', ON_ORDER_CANCELLED: 'ยกเลิกออเดอร์',
     ON_PAYMENT_REMINDER: 'เตือนชำระเงิน (อัตโนมัติ)', ON_PICKUP_MORNING_ALERT: 'เตือนนัดรับหิน 07:00 (อัตโนมัติ)',
     ON_OVERDUE_ALERT: 'แจ้งเตือนรถไม่มาตามนัด (อัตโนมัติ)', ON_RESEND_NOTIFICATION: 'ส่งแจ้งเตือนซ้ำ', ON_LINE_LINKED: 'ลูกค้าผูก LINE',
+    ON_TRIPS_UPDATED: 'แก้แผนเที่ยวรถ', ON_ALL_TRIPS_DONE: 'ปิดงาน (ไม่มีเที่ยวรถค้างรับ)',
+    ON_QUEUE_RELEASED: 'ปล่อยคิวเข้าโรงโม่ (ยังไม่ชำระครบ)', ON_PAYMENT_TERMS_CHANGED: 'เปลี่ยนวิธีชำระเงิน', ON_UNPAID_ALERT: 'เตือนยอดค้างชำระ',
     ON_ADMIN_EDIT: 'แอดมินแก้ไขข้อมูล', ON_DRIVER_ASSIGNED: 'มอบหมายคนขับ', ON_SHEET_EDIT: 'แก้ไขในชีตโดยตรง'
   };
   function isSuper() { return me && me.role === 'SUPER_ADMIN'; }
@@ -204,13 +213,16 @@
       return '<button type="button" class="order-row" data-order="' + esc(o.order_id) + '">' +
         '<div><div class="font-display font-semibold text-navy num">' + esc(o.tracking_code) + '</div>' +
         '<div class="flex flex-wrap gap-1 items-center mt-1">' + U.statusBadge(o.order_status) +
-        (o.has_pending_slip ? '<span class="wp-badge wp-badge-gold">📎 สลิปรอตรวจ</span>' : '') + '</div>' +
+        (o.has_pending_slip ? '<span class="wp-badge wp-badge-gold">📎 สลิปรอตรวจ</span>' : '') +
+        (o.unpaid_due > 0 ? '<span class="wp-badge wp-badge-red">ค้างชำระ ' + U.money(o.unpaid_due) + '</span>' : '') +
+        (o.payment_terms === 'ON_PICKUP' ? '<span class="wp-badge wp-badge-slate">จ่ายที่โรงโม่</span>' : (o.payment_terms === 'ACCOUNT' ? '<span class="wp-badge wp-badge-blue">ตัดเงินฝาก</span>' : '')) + '</div>' +
         '<div class="wp-muted text-xs mt-1">สั่ง ' + esc(U.thaiDate(o.created_at, true)) + '</div></div>' +
         '<div><div class="font-medium">' + esc(o.company_name || o.customer_name) + '</div>' +
         (o.company_name ? '<div class="wp-muted text-sm">' + esc(o.customer_name) + '</div>' : '') +
         '<div class="mt-1">' + segBadge(o.badge) + '</div></div>' +
         '<div class="text-sm"><div>' + esc(o.items_text) + '</div><div class="wp-muted">นัด ' + esc(U.thaiDate(o.scheduled_date)) + ' ' + esc(o.scheduled_time_slot || '') +
-        (o.truck_plate ? ' • ' + esc(o.truck_plate) : '') + (o.delivery_type === 'STORE_DELIVERY' ? ' • <b>ร้านจัดส่ง</b>' : '') + '</div></div>' +
+        (o.truck_plate ? ' • ' + esc(o.truck_plate) : '') + (o.trip_count > 1 ? ' <b>(' + esc(o.trip_count) + ' เที่ยว)</b>' : '') +
+        (o.delivery_type === 'STORE_DELIVERY' ? ' • <b>ร้านจัดส่ง</b>' : '') + '</div></div>' +
         '<div class="md:text-right"><div class="font-display font-semibold num">' + U.money(o.total_amount) + '</div><div class="wp-muted text-xs">บาท (รวม VAT)</div></div></button>';
     }).join('') : U.empty('📭', 'ไม่มีออเดอร์ในมุมมองนี้', S.q ? 'ลองเปลี่ยนคำค้นหา' : '');
     U.qsa('[data-f]', viewEl).forEach(function (b) { b.addEventListener('click', function () { S.filter = S.filter === b.getAttribute('data-f') && b.classList.contains('kpi') ? '' : b.getAttribute('data-f'); renderOrders(); }); });
@@ -234,10 +246,13 @@
         '<div class="grid sm:grid-cols-2 gap-x-3" id="confirm-form">' +
         field('วันที่นัดรับ', inp('scheduled_date', o.scheduled_date, 'type="date"')) +
         field('ช่วงเวลา', sel('scheduled_time_slot', slotOptions(o.scheduled_time_slot), o.scheduled_time_slot)) +
-        field('ทะเบียนรถ', inp('truck_plate', o.truck_plate)) +
+        (o.trip_count > 1 ? field('รถที่เข้ารับ', '<div class="wp-input flex items-center" style="background:#F1F5F9">' + esc(o.trip_count) + ' เที่ยว — แก้ได้ที่ “แผนเที่ยวรถ” ด้านล่าง</div>')
+          : field('ทะเบียนรถ', inp('truck_plate', o.truck_plate))) +
         field('ส่วนลด (บาท ก่อน VAT)', inp('discount', o.discount || '', 'type="number" min="0" step="0.01" inputmode="decimal" placeholder="0"')) +
         (o.delivery_type === 'STORE_DELIVERY' ? field('ค่าขนส่ง (บาท ก่อน VAT)', inp('delivery_fee', o.delivery_fee, 'type="number" min="0" step="0.01" inputmode="decimal"')) : '') +
-        field('บันทึกภายใน (ลูกค้าไม่เห็น)', inp('admin_notes', o.admin_notes), '', o.delivery_type === 'STORE_DELIVERY' ? '' : 'sm:col-span-2') + '</div>' +
+        field('บันทึกภายใน (ลูกค้าไม่เห็น)', inp('admin_notes', o.admin_notes), '', o.delivery_type === 'STORE_DELIVERY' ? '' : 'sm:col-span-2') +
+        field('วิธีชำระเงิน', sel('payment_terms', termOptions(o), o.money.terms),
+          'จ่ายที่โรงโม่ / ตัดเงินฝาก = ยืนยันแล้วปล่อยคิวเข้าโรงโม่ทันที (เก็บเงินหลังชั่งน้ำหนัก ตามน้ำหนักจริง) • โอนก่อน = รอลูกค้าแนบสลิป', 'sm:col-span-2') + '</div>' +
         '<div class="rounded-xl p-3 mb-3 flex items-center justify-between" style="background:#FDF6E3"><span>ยอดชำระที่จะแจ้งลูกค้า (รวม VAT ' + t.rate + '%)</span>' +
         '<b class="font-display text-xl text-navy num" id="confirm-total">' + U.money(t.total) + ' บาท</b></div>' +
         '<div class="flex flex-wrap gap-2"><button class="wp-btn wp-btn-gold wp-btn-lg flex-1" type="button" data-act="confirm">' + U.icon('check') + 'ยืนยันรับคำสั่งซื้อ</button>' + cancelBtn + '</div>' +
@@ -246,7 +261,13 @@
       h = '<div class="wp-card-title mb-2">' + U.icon('clock') + 'รอลูกค้าชำระเงินและแนบสลิป</div>' +
         '<p class="wp-muted text-sm mb-3">ระบบเตือนลูกค้าทาง LINE อัตโนมัติเมื่อครบเวลาที่กำหนด หากลูกค้าชำระเป็นเงินสด/เช็ค กดยืนยันรับเงินได้ที่นี่</p>' +
         '<div class="flex flex-wrap gap-2 items-end">' + '<div style="min-width:190px">' + field('วิธีชำระ', sel('pay_method', [['CASH', 'เงินสด'], ['CHEQUE', 'เช็คธนาคาร'], ['TRANSFER', 'เงินโอน (ไม่มีสลิปในระบบ)']], 'CASH')) + '</div>' +
-        '<button class="wp-btn wp-btn-primary mb-3" type="button" data-act="approve-manual">' + U.icon('money') + 'ยืนยันรับเงิน ' + U.money(o.total_amount) + ' บาท</button></div>' +
+        '<button class="wp-btn wp-btn-primary mb-3" type="button" data-act="approve-manual">' + U.icon('money') + 'ยืนยันรับเงินครบ ' + U.money(o.money.outstanding || o.total_amount) + ' บาท</button></div>' +
+        (o.money.paid > 0 ? '<div class="wp-alert wp-alert-info mb-3">รับแล้วบางส่วน <b class="num">' + U.money(o.money.paid) + '</b> บาท — เหลือ <b class="num">' + U.money(o.money.outstanding) + '</b> บาท</div>' : '') +
+        '<div class="rounded-xl p-3 mb-3" style="background:#F8FAFC;border:1px solid #E2E8F0"><div class="text-sm font-medium mb-2">ลูกค้ายังไม่โอน / โอนมาบางส่วน?</div><div class="flex flex-wrap gap-2">' +
+        '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-act="pay-record">' + U.icon('money') + 'บันทึกรับเงินบางส่วน</button>' +
+        (o.delivery_type === 'STORE_DELIVERY' ? '' : '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-act="terms" data-terms="ON_PICKUP">' + U.icon('truck') + 'ปล่อยคิว — เก็บเงินที่โรงโม่</button>') +
+        (o.account && o.account.enabled ? '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-act="terms" data-terms="ACCOUNT">💳 ปล่อยคิว — ตัดจากเงินฝาก</button>' : '') +
+        '</div></div>' +
         '<div class="flex flex-wrap gap-2">' + resendBtn + copyTrack + cancelBtn + '</div>';
     } else if (st === 'SLIP_UPLOADED') {
       var pay = (o.payments || []).filter(function (p) { return p.verify_status === 'PENDING'; })[0];
@@ -254,17 +275,21 @@
         '<div class="grid sm:grid-cols-2 gap-4"><div id="slip-box" data-pay="' + esc(pay ? pay.payment_id : '') + '" class="rounded-xl border bg-slate-50 min-h-[220px] flex items-center justify-center p-2"><div class="wp-spinner"></div></div>' +
         '<div><div class="wp-muted text-sm">ยอดที่ต้องได้รับ</div><div class="font-display font-semibold text-navy num" style="font-size:2rem;line-height:1.1">' + U.money(o.total_amount) + ' <span class="text-base font-normal">บาท</span></div>' +
         (pay ? '<div class="wp-muted text-sm mt-1">แนบเมื่อ ' + esc(U.thaiDate(pay.created_at, true)) + '</div>' : '') +
-        '<button class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block mt-4" type="button" data-act="approve">' + U.icon('check') + 'ยืนยันรับเงิน</button>' +
+        '<div class="mt-3">' + field('จำนวนเงินตามสลิป (บาท)', inp('slip_amount', (o.money.outstanding || o.total_amount).toFixed(2), 'inputmode="decimal"'),
+          'ถ้าลูกค้าโอนมาไม่ครบ ให้แก้เป็นยอดที่โอนจริง — ระบบจะรอส่วนที่เหลือ') + '</div>' +
+        '<button class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block" type="button" data-act="approve">' + U.icon('check') + 'ยืนยันรับเงิน</button>' +
         '<div class="flex gap-2 mt-2"><button class="wp-btn wp-btn-outline flex-1" type="button" data-act="reject">ตีกลับสลิป</button>' + cancelBtn + '</div>' +
         '<div class="wp-help mt-2">เมื่อยืนยัน: ออกใบเสร็จรับเงิน/ใบกำกับภาษี + ใบสั่งของ + ใบแจ้งคิวโรงโม่ → เก็บลง Drive → คิวเด้งเข้าหน้าโรงโม่ → ส่ง LINE ให้ลูกค้าพร้อมปุ่มแชร์ลิงก์ให้คนขับ (ใช้เวลาประมาณ 10–20 วินาที)</div></div></div>';
     } else if (st === 'PAID_RECEIPT') {
       h = '<div class="wp-alert wp-alert-warn mb-3"><b>รับชำระเงินแล้ว แต่การออกเอกสารยังไม่สมบูรณ์</b><div>กดปุ่มด้านล่างเพื่อให้ระบบออกเอกสารและปล่อยคิวเข้าโรงโม่อีกครั้ง</div></div>' +
         '<button class="wp-btn wp-btn-gold" type="button" data-act="regen">' + U.icon('refresh') + 'ออกเอกสารและปล่อยคิวอีกครั้ง</button>';
     } else if (st === 'PICKUP_ISSUED' || st === 'AT_QUARRY_LOADING') {
-      h = '<div class="wp-card-title mb-2">' + U.icon('truck') + (st === 'PICKUP_ISSUED' ? 'ออกเอกสารครบแล้ว — รอรถเข้ารับหิน' : 'รถอยู่ในโรงโม่ — กำลังตักหิน') + '</div>' +
+      h = '<div class="wp-card-title mb-2">' + U.icon('truck') + (st === 'PICKUP_ISSUED' ? 'ออกเอกสารครบแล้ว — รอรถเข้ารับหิน'
+        : (o.trip_count > 1 ? 'กำลังทยอยรับหิน — เสร็จแล้ว ' + o.trips_done + '/' + o.trip_count + ' เที่ยว' : 'รถอยู่ในโรงโม่ — กำลังตักหิน')) + '</div>' +
         '<p class="wp-muted text-sm mb-3">สถานะถัดไปจะเปลี่ยนอัตโนมัติเมื่อคนขับเช็กอิน / ฝ่ายโรงโม่บันทึกน้ำหนัก</p><div class="flex flex-wrap gap-2">' + resendBtn + copyTrack +
         (o.driver_pass_url ? '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-copy="' + esc(o.driver_pass_url) + '">' + U.icon('copy') + 'ลิงก์บัตรคิวคนขับ</button>' : '') +
-        '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-act="regen">' + U.icon('doc') + 'ออกเอกสารชุดใหม่</button></div>';
+        '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-act="regen">' + U.icon('doc') + 'ออกเอกสารชุดใหม่</button>' +
+        (o.pay_rules && o.pay_rules.can_cancel ? cancelBtn : '') + '</div>';
       if (o.delivery_type === 'STORE_DELIVERY' && master && master.flags.store_delivery) {
         h += '<div class="mt-3 pt-3 border-t flex flex-wrap gap-2 items-end"><div style="min-width:220px">' +
           field('มอบหมายคนขับรถของร้าน', sel('driver_user_id', [['', '— เลือกคนขับ —']].concat(master.drivers.map(function (d) { return [d.user_id, d.full_name]; })), o.assigned_driver_id)) +
@@ -292,13 +317,15 @@
       '<span class="wp-muted text-sm">สั่ง ' + esc(U.thaiDate(o.created_at, true)) + '</span>' +
       (o.line_linked ? '<span class="wp-badge wp-badge-green">ผูก LINE แล้ว</span>' : '<span class="wp-badge wp-badge-slate">ยังไม่ผูก LINE</span>') + '</div>' + U.hsteps(o.steps) + '</div>' +
       '<div class="wp-card wp-card-pad" style="border-color:#EAB338">' + orderActions(o) + '</div>' +
+      moneyHtml(o) +
       // ลูกค้า
       '<div class="wp-card wp-card-pad"><div class="flex items-start gap-3"><div class="flex-1 min-w-0"><div class="wp-card-title mb-2">' + U.icon('user') + 'ลูกค้า</div>' +
       '<div class="font-display font-medium text-lg">' + esc(o.company_name || o.customer_name) + '</div>' + (o.company_name ? '<div>' + esc(o.customer_name) + '</div>' : '') +
       '<a class="underline num" href="tel:' + esc(o.phone) + '">' + esc(o.phone) + '</a><div class="mt-2">' + segBadge(o.badge) + '</div>' +
       (o.tax_buyer_type === 'PERSON'
         ? '<div class="wp-muted text-sm mt-1">ใบกำกับภาษี: บุคคลธรรมดา' + (o.tax_id ? ' • เลขประจำตัวประชาชน ' + esc(o.tax_id) : ' (ไม่ระบุเลขประจำตัวประชาชน)') + '</div>'
-        : (o.tax_id ? '<div class="wp-muted text-sm mt-1">เลขผู้เสียภาษี ' + esc(o.tax_id) + ' ' + esc(o.tax_branch || '') + '</div>' : '')) +
+        : (o.tax_id ? '<div class="wp-muted text-sm mt-1">เลขผู้เสียภาษี ' + esc(o.tax_id) + ' ' + esc(o.tax_branch || '') + '</div>'
+          : '<div class="wp-muted text-sm mt-1">ใบกำกับภาษี: อย่างย่อ (ไม่ระบุผู้ซื้อ)</div>')) +
       (o.billing_address ? '<div class="wp-muted text-sm">' + esc(o.billing_address) + '</div>' : '') +
       (o.customer_note ? '<div class="wp-alert wp-alert-info mt-2">💬 ' + esc(o.customer_note) + '</div>' : '') + '</div>' +
       (o.member_id ? '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-c360="' + esc(o.member_id) + '">Customer 360°</button>' : '') + '</div></div>' +
@@ -320,13 +347,15 @@
       '<dl class="wp-kv"><dt>รูปแบบ</dt><dd>' + (o.delivery_type === 'STORE_DELIVERY' ? 'ร้านจัดส่งถึงหน้างาน' : 'ลูกค้านำรถมารับเอง') + '</dd>' +
       (o.delivery_address ? '<dt>ที่อยู่จัดส่ง</dt><dd>' + esc(o.delivery_address) + '</dd>' : '') +
       '<dt>โรงโม่</dt><dd>' + esc(o.quarry_name) + '</dd><dt>นัดรับ</dt><dd>' + esc(U.thaiDayName(o.scheduled_date) + ' ' + U.thaiDate(o.scheduled_date)) + ' • ' + esc(o.scheduled_time_slot || '-') + '</dd>' +
-      '<dt>ทะเบียนรถ</dt><dd>' + (o.truck_plate ? '<span class="wp-plate" style="font-size:1rem">' + esc(o.truck_plate) + '</span>' : '-') + '</dd>' +
-      '<dt>คนขับ</dt><dd>' + esc(o.driver_name || '-') + (o.driver_phone ? ' <a class="underline num" href="tel:' + esc(o.driver_phone) + '">' + esc(o.driver_phone) + '</a>' : '') + '</dd>' +
+      (o.trip_count > 1 ? '' : '<dt>ทะเบียนรถ</dt><dd>' + (o.truck_plate ? '<span class="wp-plate" style="font-size:1rem">' + esc(o.truck_plate) + '</span>' : '-') + '</dd>' +
+        '<dt>คนขับ</dt><dd>' + esc(o.driver_name || '-') + (o.driver_phone ? ' <a class="underline num" href="tel:' + esc(o.driver_phone) + '">' + esc(o.driver_phone) + '</a>' : '') + '</dd>') +
       (o.admin_notes ? '<dt>บันทึกภายใน</dt><dd>' + esc(o.admin_notes) + '</dd>' : '') + '</dl>' +
-      (p ? '<div class="mt-3 pt-3 border-t"><dl class="wp-kv">' +
+      tripsHtml(o) +
+      (p && !(o.trip_count > 1) ? '<div class="mt-3 pt-3 border-t"><dl class="wp-kv">' +
         (p.arrived_at ? '<dt>เวลาเข้าโรงโม่</dt><dd>' + esc(U.thaiDate(p.arrived_at, true)) + '</dd>' : '') +
         (p.released_at ? '<dt>เวลาออก</dt><dd>' + esc(U.thaiDate(p.released_at, true)) + '</dd>' : '') +
         (p.weighbridge_weight !== '' && p.weighbridge_weight !== undefined ? '<dt>น้ำหนัก เข้า/ออก/สุทธิ</dt><dd class="num">' + (p.weight_in === '' ? '-' : U.qty(p.weight_in)) + ' / ' + (p.weight_out === '' ? '-' : U.qty(p.weight_out)) + ' / <b>' + U.qty(p.weighbridge_weight) + ' ตัน</b></dd>' : '') +
+        (o.trips && o.trips[0] && hasVal(o.trips[0].charge_amount) ? '<dt>ค่าหินตามน้ำหนักจริง</dt><dd>' + payChip(o.trips[0]).replace(' • ค่าหิน ', '') + '</dd>' : '') +
         (p.quarry_notes ? '<dt>หมายเหตุโรงโม่</dt><dd>' + esc(p.quarry_notes) + '</dd>' : '') + '</dl>' +
         '<div class="flex flex-wrap gap-2 mt-2">' +
         (p.weighbridge_url ? '<a class="wp-btn wp-btn-outline wp-btn-sm" target="_blank" rel="noopener" href="' + esc(p.weighbridge_url) + '">' + U.icon('scale') + 'รูปใบชั่ง</a>' : '') +
@@ -344,6 +373,8 @@
         var lbl = { PENDING: 'รอตรวจ', APPROVED: 'รับเงินแล้ว', REJECTED: 'ตีกลับ' }[pm.verify_status] || pm.verify_status;
         return '<div class="flex flex-wrap items-center gap-2"><span class="wp-badge wp-badge-' + cls + '">' + lbl + '</span><span class="num">' + U.money(pm.amount_paid) + ' บาท</span>' +
           '<span class="wp-muted">' + esc({ TRANSFER: 'เงินโอน', CASH: 'เงินสด', CHEQUE: 'เช็ค' }[pm.payment_method] || pm.payment_method) + ' • ' + esc(U.thaiDate(pm.created_at, true)) + '</span>' +
+          (pm.source === 'QUARRY' ? '<span class="wp-badge wp-badge-gold">เก็บที่โรงโม่' + (pm.trip_no && o.trip_count > 1 ? ' เที่ยว ' + esc(pm.trip_no) : '') + '</span>' : '') +
+          (pm.note ? '<span class="wp-muted">' + esc(pm.note) + '</span>' : '') +
           (pm.has_slip ? '<button class="wp-btn wp-btn-ghost wp-btn-sm" type="button" data-slip="' + esc(pm.payment_id) + '">ดูสลิป</button>' : '') +
           (pm.reject_reason ? '<span class="text-red-700">เหตุผล: ' + esc(pm.reject_reason) + '</span>' : '') + '</div>';
       }).join('') + '</div>' : '') + '</div>' +
@@ -355,6 +386,278 @@
           '<div class="wp-muted text-xs">' + esc(U.thaiDate(h.timestamp, true)) + ' • ' + esc(h.changed_by_role) + (h.note ? ' • ' + esc(h.note) : '') + '</div></div>';
       }).join('') + '</div></div>';
     bindOrder(dr, o);
+  }
+
+  /* ----------------------- การชำระเงิน: วิธีชำระ + ยอดตามน้ำหนักจริง + รับแล้ว/ค้าง ----------------------- */
+  function termOptions(o) {
+    var list = [['BEFORE', 'โอนก่อนเข้ารับหิน (รอลูกค้าแนบสลิป)']];
+    if (o.delivery_type !== 'STORE_DELIVERY') list.unshift(['ON_PICKUP', 'จ่ายที่โรงโม่เมื่อรับหิน (ปล่อยคิวเลย)']);
+    if (o.account && o.account.enabled) list.push(['ACCOUNT', 'ตัดจากเงินฝาก/เครดิต (คงเหลือ ' + U.money(o.account.balance) + ' บาท)']);
+    return list;
+  }
+  function isReleased(o) { return ['PICKUP_ISSUED', 'AT_QUARRY_LOADING', 'OUT_FOR_DELIVERY', 'COMPLETED'].indexOf(o.order_status) >= 0; }
+  function payChip(t) {
+    if (!hasVal(t.charge_amount)) return '';
+    return ' • ค่าหิน <b class="num">' + U.money(t.charge_amount) + '</b> บาท ' +
+      (t.pay_status === 'DUE' ? '<span class="wp-badge wp-badge-red">ค้างชำระ ' + U.money(t.pay_due) + '</span>'
+        : t.pay_status === 'ACCOUNT' ? '<span class="wp-badge wp-badge-blue">ตัดเงินฝาก</span>'
+          : '<span class="wp-badge wp-badge-green">' + (hasVal(t.collected_amount) && t.collected_amount > 0 ? 'เก็บที่โรงโม่แล้ว' : 'ชำระแล้ว') + '</span>');
+  }
+  function moneyHtml(o) {
+    var m = o.money, rules = o.pay_rules || {};
+    if (!m || o.order_status === 'CANCELLED') return '';
+    var rel = isReleased(o);
+    function row(label, value, cls) { return '<div class="flex justify-between gap-3 ' + (cls || '') + '"><dt class="wp-muted">' + label + '</dt><dd class="num">' + value + '</dd></div>'; }
+    var acct = m.terms === 'ACCOUNT';
+    var state = '';
+    if (rel) {
+      if (acct) state = '<div class="wp-alert wp-alert-info mt-3">💳 ตัดจากเงินฝาก/เครดิตของลูกค้า — ไม่ต้องเก็บเงินที่โรงโม่</div>';
+      else if (m.due_now > 0) state = '<div class="wp-alert wp-alert-danger mt-3"><b>ค้างชำระ ' + U.money(m.due_now) + ' บาท</b> — รับหินไปแล้วแต่ยังไม่ได้รับเงิน' + (rules.quarry_collects ? ' (หน้าโรงโม่กด “รับเงินแล้ว” ได้)' : '') + '</div>';
+      else if (m.outstanding > 0) state = '<div class="wp-alert wp-alert-warn mt-3"><b>ยังไม่ได้ชำระประมาณ ' + U.money(m.outstanding) + ' บาท</b> — เก็บเงินเมื่อรับหิน (ยอดจริงตามน้ำหนักที่ชั่งได้)</div>';
+      else if (m.overpaid > 0) state = '<div class="wp-alert wp-alert-info mt-3"><b>ลูกค้าชำระเกิน ' + U.money(m.overpaid) + ' บาท</b> (น้ำหนักจริงน้อยกว่าที่จ่ายไว้) — คืนเงิน หรือบันทึกเป็นเงินฝากของลูกค้าที่หน้า Customer 360°</div>';
+      else state = '<div class="wp-alert wp-alert-ok mt-3">✅ ชำระครบแล้ว</div>';
+    }
+    var pend = (o.payments || []).filter(function (x) { return x.verify_status === 'PENDING'; })[0];
+    var slipBlock = (pend && rel) ? '<div class="mt-3 pt-3 border-t"><div class="font-display font-medium text-navy mb-2">📎 สลิปรอตรวจ</div>' +
+      '<div class="grid sm:grid-cols-2 gap-4"><div id="slip-box" data-pay="' + esc(pend.payment_id) + '" class="rounded-xl border bg-slate-50 min-h-[180px] flex items-center justify-center p-2"><div class="wp-spinner"></div></div>' +
+      '<div>' + field('จำนวนเงินตามสลิป (บาท)', inp('slip_amount', (pend.amount_paid || m.outstanding || 0).toFixed(2), 'inputmode="decimal"')) +
+      '<button class="wp-btn wp-btn-gold wp-btn-block" type="button" data-act="approve">' + U.icon('check') + 'ยืนยันรับเงิน</button>' +
+      '<button class="wp-btn wp-btn-outline wp-btn-block mt-2" type="button" data-act="reject">ตีกลับสลิป</button></div></div></div>' : '';
+    var canRecord = rules.can_record && rel && !acct && (m.outstanding > 0 || m.due_now > 0);
+    return '<div class="wp-card wp-card-pad"><div class="flex flex-wrap items-center gap-2 mb-3"><div class="wp-card-title flex-1">' + U.icon('money') + 'การชำระเงิน</div>' +
+      '<span class="wp-badge wp-badge-navy">' + esc(m.terms_label) + '</span></div>' +
+      '<dl class="text-sm space-y-1 max-w-sm">' + row('ยอดตามจำนวนที่สั่ง', U.money(m.ordered_total)) +
+      (m.charged > 0 ? row('ค่าหินตามน้ำหนักจริง' + (m.all_done ? '' : ' (เที่ยวที่ชั่งแล้ว)'), U.money(m.charged), 'font-semibold') : '') +
+      (acct ? '' : row('รับเงินแล้ว', U.money(m.paid))) + (m.pending > 0 ? row('สลิปรอตรวจ', U.money(m.pending)) : '') + '</dl>' +
+      (o.account && o.account.enabled ? '<div class="text-sm mt-2">💳 เงินฝากลูกค้าคงเหลือ <b class="num">' + U.money(o.account.balance) + '</b> บาท' +
+        (o.account.credit_limit > 0 ? ' <span class="wp-muted">(วงเงินเครดิต ' + U.money(o.account.credit_limit) + ')</span>' : '') + '</div>' : '') +
+      state + slipBlock +
+      ((canRecord || (rules.can_change_terms && rel)) ? '<div class="flex flex-wrap gap-2 mt-3">' +
+        (canRecord ? '<button class="wp-btn wp-btn-primary wp-btn-sm" type="button" data-act="pay-record">' + U.icon('money') + 'บันทึกรับเงิน</button>' : '') +
+        (rules.can_change_terms && rel && !acct && o.account && o.account.enabled ? '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-act="terms" data-terms="ACCOUNT">💳 เปลี่ยนเป็นตัดจากเงินฝาก</button>' : '') +
+        (rules.can_change_terms && rel && acct ? '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-act="terms" data-terms="ON_PICKUP">เปลี่ยนเป็นเก็บเงินที่โรงโม่</button>' : '') +
+        '</div>' : '') + '</div>';
+  }
+
+  /* ----------------------- เที่ยวรถ (ออเดอร์เดียวหลายคัน/หลายเที่ยว) ----------------------- */
+  var TRIP_CLS = { PLANNED: 'slate', SCHEDULED: 'navy', DRIVER_EN_ROUTE: 'blue', AT_QUARRY: 'amber', LOADING: 'gold', COMPLETED: 'green', OUT_FOR_DELIVERY: 'blue' };
+  function hasVal(v) { return v !== '' && v !== null && v !== undefined; }
+  /** ส่วน "เที่ยวรถ" ในการ์ดการรับสินค้า: ปุ่มจัดเที่ยว + รายการเที่ยว (เมื่อมีมากกว่า 1 เที่ยว) */
+  function tripsHtml(o) {
+    if (o.delivery_type === 'STORE_DELIVERY') return '';
+    var rules = o.trip_rules || {}, trips = o.trips || [];
+    var multi = trips.length > 1;
+    if (!multi && !rules.can_edit) return '';
+    var h = '<div class="mt-3 pt-3 border-t"><div class="flex flex-wrap items-center gap-2 mb-2"><b class="font-display font-medium text-navy">เที่ยวรถ</b>' +
+      '<span class="wp-badge wp-badge-navy num">' + trips.length + ' เที่ยว</span>' +
+      (multi && trips[0].status !== 'PLANNED' ? '<span class="wp-badge wp-badge-' + (o.trips_done === trips.length ? 'green' : 'gold') + ' num">รับแล้ว ' + o.trips_done + '/' + trips.length + '</span>' : '') +
+      (multi && hasVal(o.net_total) ? '<span class="text-sm">สุทธิรวม <b class="num">' + U.qty(o.net_total) + '</b> ตัน</span>' : '') +
+      (rules.can_edit ? '<button class="wp-btn wp-btn-outline wp-btn-sm ml-auto" type="button" data-act="trips">' + U.icon('truck') + (multi ? 'แก้แผนเที่ยวรถ' : 'แบ่งหลายคัน / หลายเที่ยว') + '</button>' : '') + '</div>';
+    if (rules.needs_plan) {
+      h += '<div class="wp-alert wp-alert-warn">ปริมาณที่สั่งเกินรถ 1 เที่ยว (ตั้งต้น ' + U.qty(rules.capacity_default) + ' ตัน/เที่ยว) แต่ลูกค้ายังไม่ได้แบ่งเที่ยว — ' +
+        'กด “แบ่งหลายคัน / หลายเที่ยว” เพื่อช่วยจัด ก่อนที่รถคันแรกจะชั่งน้ำหนักออก</div>';
+    }
+    if (multi) {
+      h += '<div class="divide-y divide-slate-200">' + trips.map(function (t) {
+        var times = [];
+        if (t.en_route_at && !t.arrived_at) times.push('ออกเดินทาง ' + U.thaiDate(t.en_route_at, true));
+        if (t.arrived_at) times.push('เข้า ' + U.thaiDate(t.arrived_at, true));
+        if (t.released_at) times.push('ออก ' + U.thaiDate(t.released_at, true));
+        var who = (t.driver_name || '') + (t.driver_phone ? ' ' + t.driver_phone : '');
+        return '<div class="py-2.5 flex gap-3 items-start text-sm"><span class="adm-trip-no num' + (t.done ? ' done' : '') + '">' + esc(t.trip_no) + '</span>' +
+          '<div class="flex-1 min-w-0"><div class="flex flex-wrap items-center gap-x-2 gap-y-1"><span class="wp-plate" style="font-size:.9rem">' + esc(t.truck_plate || '-') + '</span>' +
+          '<span class="font-medium">' + esc(t.items_text || '') + '</span></div>' +
+          ((who.trim() || times.length) ? '<div class="wp-muted">' + esc([who.trim()].concat(times).filter(Boolean).join(' • ')) + '</div>' : '') +
+          (hasVal(t.weighbridge_weight) ? '<div>น้ำหนัก เข้า/ออก/สุทธิ <span class="num">' + (hasVal(t.weight_in) ? U.qty(t.weight_in) : '-') + ' / ' + (hasVal(t.weight_out) ? U.qty(t.weight_out) : '-') +
+            ' / <b>' + U.qty(t.weighbridge_weight) + ' ตัน</b></span>' + payChip(t) + '</div>' : '') +
+          (t.quarry_notes ? '<div class="wp-muted">หมายเหตุโรงโม่: ' + esc(t.quarry_notes) + '</div>' : '') +
+          ((t.delivery_note || t.weighbridge_url || t.loading_photo_url) ? '<div class="flex flex-wrap gap-2 mt-1">' +
+            (t.delivery_note ? '<a class="wp-btn wp-btn-outline wp-btn-sm" target="_blank" rel="noopener" href="' + esc(t.delivery_note.url) + '">' + U.icon('doc') + 'ใบส่งสินค้า</a>' : '') +
+            (t.weighbridge_url ? '<a class="wp-btn wp-btn-outline wp-btn-sm" target="_blank" rel="noopener" href="' + esc(t.weighbridge_url) + '">' + U.icon('scale') + 'รูปใบชั่ง</a>' : '') +
+            (t.loading_photo_url ? '<a class="wp-btn wp-btn-outline wp-btn-sm" target="_blank" rel="noopener" href="' + esc(t.loading_photo_url) + '">' + U.icon('camera') + 'รูปขณะตัก</a>' : '') + '</div>' : '') +
+          '</div><span class="wp-badge wp-badge-' + (TRIP_CLS[t.status] || 'slate') + '" style="flex:none">' + esc(t.status_label) + '</span></div>';
+      }).join('') + '</div>';
+    }
+    return h + '</div>';
+  }
+
+  /**
+   * ตัวจัดเที่ยวรถ: แอดมินช่วยแบ่งออเดอร์เป็นหลายคัน/หลายเที่ยว หรือแก้แผนของลูกค้า
+   * - "แบ่งอัตโนมัติ" คำนวณจากความจุรถ (ตัน/เที่ยว)
+   * - เที่ยวที่รถเข้าโรงโม่แล้วแก้ไม่ได้ (แสดงเป็นแถวสีเทา) เที่ยวที่เหลือแก้ / เพิ่ม / ลบได้
+   */
+  function openTripEditor(dr, o) {
+    var rules = o.trip_rules || {};
+    var items = o.items || [];
+    var single = items.length === 1;
+    var itemBy = {};
+    items.forEach(function (it) { itemBy[it.product_id] = it; });
+    var released = o.order_status === 'PICKUP_ISSUED' || o.order_status === 'AT_QUARRY_LOADING';
+    var cap = rules.capacity_default || 30;
+    (o.trips || []).forEach(function (t) { if (t.capacity) cap = t.capacity; });
+    var rows = [];
+    (o.trips || []).forEach(function (t) {
+      if (!t.product_id && !t.locked) return;   // เที่ยวเดียวทั้งออเดอร์ที่ยังไม่เริ่ม → เสนอแผนอัตโนมัติแทน
+      rows.push({
+        pickup_id: t.pickup_id || '', locked: !!t.locked, status_label: t.status_label, items_text: t.items_text,
+        product_id: t.product_id || (single ? items[0].product_id : ''), qty: hasVal(t.planned_qty) ? t.planned_qty : '',
+        plate: t.truck_plate || '', driver_name: t.driver_name || '', driver_phone: t.driver_phone || ''
+      });
+    });
+    function lockedSum(pid) {
+      var s = 0;
+      rows.forEach(function (r) { if (r.locked && r.product_id === pid) s += U.num(r.qty); });
+      return s;
+    }
+    function autoSplit() {
+      var c = U.num(cap) > 0 && U.num(cap) <= 200 ? U.num(cap) : (rules.capacity_default || 30);
+      var keep = rows.filter(function (r) { return r.locked; });
+      var free = rows.filter(function (r) { return !r.locked; });
+      var out = [];
+      items.forEach(function (it) {
+        var rem = Math.round((U.num(it.quantity) - lockedSum(it.product_id)) * 100) / 100, guard = 0;
+        while (rem > 0.004 && guard++ < 60) {
+          var q = Math.round(Math.min(c, rem) * 100) / 100;
+          var old = free.shift() || {};   // ใช้แถวเดิม (รถ/คนขับที่กรอกไว้) ก่อน
+          out.push({
+            pickup_id: old.pickup_id || '', locked: false, product_id: it.product_id, qty: q,
+            plate: old.plate || o.truck_plate || '', driver_name: old.plate ? old.driver_name : (o.driver_name || ''),
+            driver_phone: old.plate ? old.driver_phone : (o.driver_phone || '')
+          });
+          rem = Math.round((rem - q) * 100) / 100;
+        }
+      });
+      rows = keep.concat(out);
+    }
+    if (!rows.some(function (r) { return !r.locked; })) autoSplit();
+
+    var m = U.modal({
+      title: 'แผนเที่ยวรถ ' + o.tracking_code, size: 'lg',
+      html: '<div class="wp-alert wp-alert-info text-sm mb-3">สั่ง <b>' + esc(o.items_text) + '</b> — แบ่งให้รถแต่ละเที่ยวรับหินชนิดเดียว ยอดเงินและใบเสร็จยังเป็นออเดอร์เดียว</div>' +
+        '<div class="flex flex-wrap items-end gap-2 mb-3"><div style="width:11rem">' +
+        '<label class="wp-label" for="tp-cap">รถบรรทุกได้ (ตัน/เที่ยว)</label><input class="wp-input" id="tp-cap" inputmode="decimal" value="' + esc(cap) + '"></div>' +
+        '<button class="wp-btn wp-btn-primary" type="button" data-tp="auto">' + U.icon('refresh') + 'แบ่งอัตโนมัติ</button>' +
+        '<button class="wp-btn wp-btn-outline" type="button" data-tp="add">' + U.icon('plus') + 'เพิ่มเที่ยว</button></div>' +
+        '<div id="tp-rows" class="space-y-2"></div><div id="tp-sum" class="mt-3 text-sm"></div>' +
+        '<datalist id="tp-plates"></datalist>',
+      footer: '<button class="wp-btn wp-btn-outline" type="button" data-tp="one">เที่ยวเดียวทั้งออเดอร์</button>' +
+        '<button class="wp-btn wp-btn-gold" type="button" data-tp="save">บันทึกแผนเที่ยวรถ</button>'
+    });
+    var box = m.body.querySelector('#tp-rows'), sumBox = m.body.querySelector('#tp-sum');
+    var oneBtn = m.foot.querySelector('[data-tp="one"]');
+    function drawSum() {
+      var sum = {};
+      rows.forEach(function (r) { if (r.product_id) sum[r.product_id] = (sum[r.product_id] || 0) + U.num(r.qty); });
+      sumBox.innerHTML = items.map(function (it) {
+        var s = Math.round((sum[it.product_id] || 0) * 100) / 100, need = U.num(it.quantity);
+        var ok = Math.abs(s - need) < 0.005;
+        return '<div class="flex justify-between gap-3" style="color:' + (ok ? '#166534' : '#B45309') + ';font-weight:600"><span>' + (ok ? '✓ ' : '⚠ ') + esc(it.product_name) + '</span>' +
+          '<span class="num">จัดแล้ว ' + U.qty(s) + ' / สั่ง ' + U.qty(need) + ' ' + esc(it.unit) + (ok ? '' : (s < need ? ' (ขาด ' + U.qty(need - s) + ')' : ' (เกิน ' + U.qty(s - need) + ')')) + '</span></div>';
+      }).join('') + '<div class="wp-muted mt-1">รวม ' + rows.length + ' เที่ยว</div>';
+      var plates = {};
+      rows.forEach(function (r) { if (r.plate) plates[r.plate.trim()] = 1; });
+      m.body.querySelector('#tp-plates').innerHTML = Object.keys(plates).map(function (p) { return '<option value="' + esc(p) + '">'; }).join('');
+      oneBtn.hidden = rows.some(function (r) { return r.locked; });
+    }
+    function draw() {
+      box.innerHTML = rows.length ? rows.map(function (r, i) {
+        var it = itemBy[r.product_id] || {};
+        if (r.locked) {
+          return '<div class="adm-trip locked flex flex-wrap items-center gap-2"><span class="adm-trip-no num">' + (i + 1) + '</span>' +
+            '<span class="wp-plate" style="font-size:.9rem">' + esc(r.plate || '-') + '</span><span class="font-medium">' + esc(r.items_text || '') + '</span>' +
+            '<span class="wp-badge wp-badge-slate ml-auto">' + esc(r.status_label || '') + ' — แก้ไม่ได้</span></div>';
+        }
+        return '<div class="adm-trip" data-i="' + i + '"><div class="flex items-center gap-2"><span class="adm-trip-no num">' + (i + 1) + '</span>' +
+          (single ? '<b class="font-display font-medium text-navy">' + esc(it.product_name || '') + '</b>'
+            : '<select class="wp-select" data-k="product_id" style="flex:1;min-width:0" aria-label="ชนิดหินของเที่ยวที่ ' + (i + 1) + '">' + items.map(function (x) {
+              return '<option value="' + esc(x.product_id) + '"' + (x.product_id === r.product_id ? ' selected' : '') + '>' + esc(x.product_name) + '</option>';
+            }).join('') + '</select>') +
+          '<button type="button" class="wp-x ml-auto" data-rm="' + i + '" aria-label="ลบเที่ยวที่ ' + (i + 1) + '">×</button></div>' +
+          '<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2">' +
+          '<label>จำนวน (' + esc(it.unit || 'ตัน') + ')<input class="wp-input num" data-k="qty" inputmode="decimal" value="' + esc(r.qty) + '"></label>' +
+          '<label>ทะเบียนรถ<input class="wp-input" data-k="plate" list="tp-plates" maxlength="30" value="' + esc(r.plate) + '"></label>' +
+          '<label>คนขับ<input class="wp-input" data-k="driver_name" maxlength="80" value="' + esc(r.driver_name) + '"></label>' +
+          '<label>เบอร์คนขับ<input class="wp-input" data-k="driver_phone" inputmode="tel" maxlength="20" value="' + esc(r.driver_phone) + '"></label></div></div>';
+      }).join('') : '<div class="wp-muted text-sm">ยังไม่มีเที่ยวรถ — กด “แบ่งอัตโนมัติ” หรือ “เพิ่มเที่ยว”</div>';
+      drawSum();
+    }
+    draw();
+    box.addEventListener('input', function (ev) {
+      var el = ev.target, card = el.closest('[data-i]');
+      if (!card || !el.getAttribute('data-k')) return;
+      rows[Number(card.getAttribute('data-i'))][el.getAttribute('data-k')] = el.value;
+      drawSum();
+    });
+    box.addEventListener('change', function (ev) {
+      var k = ev.target.getAttribute('data-k'), card = ev.target.closest('[data-i]');
+      if (k === 'product_id') { draw(); return; }
+      if (k !== 'plate' || !card) return;
+      // เปลี่ยนเป็นรถที่มีอยู่ในแผนแล้ว → ใช้คนขับของรถคันนั้น
+      var row = rows[Number(card.getAttribute('data-i'))];
+      var norm = function (s) { return String(s || '').replace(/[\s\-\.]/g, '').toUpperCase(); };
+      var same = rows.filter(function (r) { return r !== row && norm(r.plate) && norm(r.plate) === norm(row.plate); })[0];
+      if (same) { row.driver_name = same.driver_name; row.driver_phone = same.driver_phone; draw(); }
+      else if (norm(row.plate) !== norm(o.truck_plate) && row.driver_name === (o.driver_name || '')) { row.driver_name = ''; row.driver_phone = ''; draw(); }
+    });
+    box.addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-rm]');
+      if (!b) return;
+      rows.splice(Number(b.getAttribute('data-rm')), 1);
+      draw();
+    });
+    m.body.querySelector('#tp-cap').addEventListener('input', function () { cap = this.value; });
+    m.body.querySelector('[data-tp="auto"]').addEventListener('click', function () {
+      if (!(U.num(cap) > 0 && U.num(cap) <= 200)) { U.toast('ความจุรถต้องเป็นตัวเลข 1–200 ตัน/เที่ยว', 'error'); return; }
+      autoSplit(); draw();
+    });
+    m.body.querySelector('[data-tp="add"]').addEventListener('click', function () {
+      // เที่ยวใหม่: หินชนิดที่ยังจัดไม่ครบก่อน ใช้รถของเที่ยวล่าสุดเป็นค่าเริ่มต้น
+      var sum = {}, pick = items[0], rest = 0;
+      rows.forEach(function (r) { sum[r.product_id] = (sum[r.product_id] || 0) + U.num(r.qty); });
+      items.some(function (it) { var d = U.num(it.quantity) - (sum[it.product_id] || 0); if (d > 0.004) { pick = it; rest = d; return true; } return false; });
+      var last = rows[rows.length - 1] || {};
+      var c = U.num(cap) > 0 ? U.num(cap) : (rules.capacity_default || 30);
+      rows.push({ pickup_id: '', locked: false, product_id: pick.product_id, qty: rest > 0 ? Math.round(Math.min(c, rest) * 100) / 100 : '', plate: last.plate || o.truck_plate || '', driver_name: last.driver_name || '', driver_phone: last.driver_phone || '' });
+      draw();
+      var cards = box.querySelectorAll('[data-i]');
+      if (cards.length) cards[cards.length - 1].querySelector('[data-k="qty"]').focus();
+    });
+    function send(list, allow, btn) {
+      var p = api('admin.setTrips', { order_id: o.order_id, trips: list, allow_mismatch: !!allow }).then(function (r) {
+        m.close();
+        renderOrder(dr, r.order);
+        if (r.warning) U.toast(r.warning, 'error');
+        else U.toast(r.completed ? 'ปิดงานออเดอร์แล้ว — ไม่มีเที่ยวรถค้างรับ' : 'บันทึกแผนเที่ยวรถแล้ว (' + r.order.trip_count + ' เที่ยว)', 'ok');
+      }, function (e) {
+        if (e && e.code === 'TRIP_SUM_MISMATCH' && !allow) {
+          U.confirm({
+            title: 'ยอดรวมไม่เท่ากับที่สั่ง', okText: 'บันทึกตามนี้', danger: true,
+            message: e.message + '\n\nต้องการบันทึกแผนนี้ทั้งอย่างนี้หรือไม่?' + (released ? '\n(ถ้าไม่เหลือเที่ยวค้างรับ ออเดอร์จะปิดงานทันที)' : '')
+          }).then(function (yes) { if (yes) send(list, true); });
+          return;
+        }
+        fail(e);
+      });
+      if (btn) U.busy(btn, p);
+    }
+    m.foot.querySelector('[data-tp="save"]').addEventListener('click', function () {
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (r.locked) continue;
+        if (!(U.num(r.qty) > 0)) { U.toast('กรุณากรอกจำนวนของเที่ยวที่ ' + (i + 1), 'error'); return; }
+        if (!String(r.plate).trim()) { U.toast('กรุณากรอกทะเบียนรถของเที่ยวที่ ' + (i + 1), 'error'); return; }
+      }
+      send(rows.map(function (r) {
+        return r.locked ? { pickup_id: r.pickup_id } : {
+          pickup_id: r.pickup_id || undefined, truck_plate: String(r.plate).trim(), driver_name: String(r.driver_name).trim(),
+          driver_phone: String(r.driver_phone).trim(), product_id: r.product_id, qty: U.num(r.qty)
+        };
+      }), false, this);
+    });
+    oneBtn.addEventListener('click', function () {
+      var first = rows.filter(function (r) { return !r.locked; })[0] || {};
+      send(first.plate ? [{ pickup_id: first.pickup_id || undefined, truck_plate: String(first.plate).trim(), driver_name: String(first.driver_name).trim(), driver_phone: String(first.driver_phone).trim() }] : [], false, this);
+    });
   }
 
   function showSlip(paymentId, box) {
@@ -403,19 +706,75 @@
     }
     act('confirm', function (b) {
       var v = vals(form);
-      var adjust = { scheduled_date: v.scheduled_date, scheduled_time_slot: v.scheduled_time_slot, truck_plate: v.truck_plate, discount: v.discount || 0, admin_notes: v.admin_notes };
+      var adjust = { scheduled_date: v.scheduled_date, scheduled_time_slot: v.scheduled_time_slot, truck_plate: v.truck_plate, discount: v.discount || 0, admin_notes: v.admin_notes, payment_terms: v.payment_terms };
       if (v.delivery_fee !== undefined) adjust.delivery_fee = v.delivery_fee || 0;
-      U.busy(b, api('admin.confirmOrder', { order_id: o.order_id, adjust: adjust }).then(function (r) { done(r, 'ยืนยันออเดอร์แล้ว — ส่งยอดชำระให้ลูกค้าเรียบร้อย'); })).catch(fail);
+      U.busy(b, api('admin.confirmOrder', { order_id: o.order_id, adjust: adjust }).then(function (r) {
+        done(r, r.order.order_status === 'PICKUP_ISSUED' ? 'ยืนยันแล้ว — ปล่อยคิวเข้าโรงโม่ทันที (' + r.order.money.terms_label + ')' : 'ยืนยันออเดอร์แล้ว — ส่งยอดชำระให้ลูกค้าเรียบร้อย');
+      })).catch(fail);
     });
     function approve(b, method) {
-      U.confirm({ title: 'ยืนยันรับเงิน', message: 'ยืนยันว่าได้รับเงิน ' + U.money(o.total_amount) + ' บาท จาก ' + (o.company_name || o.customer_name) + ' แล้ว?\n\nระบบจะออกใบเสร็จรับเงิน/ใบกำกับภาษี ใบสั่งของ และใบแจ้งคิวโรงโม่ทันที', okText: 'ยืนยันรับเงิน' }).then(function (yes) {
+      // จำนวนเงิน: ช่อง "จำนวนเงินตามสลิป" (ถ้ามี) ไม่เช่นนั้น = ยอดค้างทั้งหมด
+      var amtEl = body.querySelector('[name=slip_amount]');
+      var owed = o.money.outstanding || o.total_amount;
+      var amount = amtEl ? U.num(amtEl.value) : owed;
+      if (!(amount > 0)) { U.toast('กรุณากรอกจำนวนเงินที่รับ', 'error'); if (amtEl) amtEl.focus(); return; }
+      var rel = isReleased(o);
+      var full = amount >= owed - 1;
+      var msg = 'ยืนยันว่าได้รับเงิน ' + U.money(amount) + ' บาท จาก ' + (o.company_name || o.customer_name) + ' แล้ว?\n\n' +
+        (rel ? 'ระบบจะออกใบเสร็จของเงินก้อนนี้และแจ้งลูกค้า'
+          : full ? 'ระบบจะออกใบเสร็จรับเงิน/ใบกำกับภาษี ใบสั่งของ และใบแจ้งคิวโรงโม่ทันที'
+            : 'ยังไม่ครบยอด ' + U.money(owed) + ' บาท — ระบบจะบันทึกเป็นชำระบางส่วน และยังไม่ปล่อยคิว');
+      U.confirm({ title: 'ยืนยันรับเงิน', message: msg, okText: 'ยืนยันรับเงิน' }).then(function (yes) {
         if (!yes) return;
-        U.loading(true, 'กำลังออกเอกสาร 3 ฉบับและแจ้งเตือน...');
-        api('admin.approvePayment', { order_id: o.order_id, payment_method: method }).then(function (r) {
-          U.loading(false); done(r, 'รับเงินแล้ว — ออกเอกสารครบชุดและปล่อยคิวเข้าโรงโม่เรียบร้อย');
+        U.loading(true, 'กำลังบันทึกและออกเอกสาร...');
+        api('admin.approvePayment', { order_id: o.order_id, payment_method: method, amount: amount }).then(function (r) {
+          U.loading(false);
+          done(r, r.order.order_status === 'CONFIRMED' ? 'บันทึกรับเงินบางส่วนแล้ว — รอส่วนที่เหลือ'
+            : rel ? 'บันทึกรับเงินแล้ว' : 'รับเงินแล้ว — ออกเอกสารครบชุดและปล่อยคิวเข้าโรงโม่เรียบร้อย');
         }, function (e) { U.loading(false); fail(e); });
       });
     }
+    // บันทึกรับเงิน 1 ก้อน (เงินสด/โอน/เช็ค) โดยไม่ต้องมีสลิปในระบบ
+    act('pay-record', function () {
+      var owed = o.money.due_now || o.money.outstanding || 0;
+      var m = U.modal({
+        title: 'บันทึกรับเงิน ' + o.tracking_code,
+        html: '<div class="wp-alert wp-alert-info text-sm mb-3">ยอดที่ยังต้องชำระ <b class="num">' + U.money(o.money.outstanding) + '</b> บาท' +
+          (o.money.due_now > 0 ? ' (รับหินไปแล้วค้าง <b class="num">' + U.money(o.money.due_now) + '</b> บาท)' : '') + '</div>' +
+          field('จำนวนเงินที่รับ (บาท)', inp('amount', owed ? owed.toFixed(2) : '', 'inputmode="decimal"')) +
+          field('รับเงินแบบ', sel('payment_method', [['CASH', 'เงินสด'], ['TRANSFER', 'เงินโอน'], ['CHEQUE', 'เช็คธนาคาร']], 'CASH')) +
+          field('หมายเหตุ', inp('note', '', 'maxlength="200" placeholder="(ถ้ามี)"')),
+        footer: '<button class="wp-btn wp-btn-gold" type="button" data-save>บันทึกรับเงิน</button>'
+      });
+      m.foot.querySelector('[data-save]').addEventListener('click', function () {
+        var v = vals(m.body);
+        if (!(U.num(v.amount) > 0)) { U.toast('กรุณากรอกจำนวนเงินที่รับ', 'error'); return; }
+        U.busy(this, api('admin.recordPayment', { order_id: o.order_id, amount: U.num(v.amount), payment_method: v.payment_method, note: v.note }).then(function (r) {
+          m.close();
+          done(r, 'บันทึกรับเงิน ' + U.money(U.num(v.amount)) + ' บาท แล้ว' + (r.order.money.outstanding > 0 ? ' — ยังค้าง ' + U.money(r.order.money.outstanding) + ' บาท' : ' — ชำระครบ'));
+        })).catch(fail);
+      });
+    });
+    // เปลี่ยนวิธีชำระ: ออเดอร์ที่รอชำระ → ปล่อยคิวเข้าโรงโม่ทันที
+    act('terms', function (b) {
+      var terms = b.getAttribute('data-terms');
+      var label = { ON_PICKUP: 'เก็บเงินที่โรงโม่เมื่อรับหิน', ACCOUNT: 'ตัดจากเงินฝาก/เครดิตของลูกค้า', BEFORE: 'โอนก่อนเข้ารับหิน' }[terms];
+      var rel = isReleased(o);
+      U.confirm({
+        title: rel ? 'เปลี่ยนวิธีชำระเงิน' : 'ปล่อยคิวเข้าโรงโม่',
+        message: (rel ? 'เปลี่ยนเป็น: ' + label + '\n(มีผลกับเที่ยวที่ยังไม่ได้ชั่งน้ำหนัก)'
+          : 'ปล่อยคิวออเดอร์นี้เข้าโรงโม่โดยยังไม่ต้องชำระครบ\nวิธีชำระ: ' + label + '\n\nระบบจะออกใบสั่งของ แจ้งลูกค้าและโรงโม่ทันที'),
+        okText: rel ? 'เปลี่ยน' : 'ปล่อยคิว'
+      }).then(function (yes) {
+        if (!yes) return;
+        U.loading(true, 'กำลังดำเนินการ...');
+        api('admin.setPaymentTerms', { order_id: o.order_id, payment_terms: terms }).then(function (r) {
+          U.loading(false);
+          renderOrder(dr, r.order);
+          U.toast(r.released ? 'ปล่อยคิวเข้าโรงโม่แล้ว — ' + label : 'เปลี่ยนวิธีชำระเงินแล้ว', 'ok');
+        }, function (e) { U.loading(false); fail(e); });
+      });
+    });
     act('approve', function (b) { approve(b); });
     act('approve-manual', function (b) { approve(b, body.querySelector('[name=pay_method]').value); });
     act('reject', function () {
@@ -443,18 +802,20 @@
       if (!id) { U.toast('กรุณาเลือกคนขับ', 'error'); return; }
       U.busy(b, api('admin.assignDriver', { order_id: o.order_id, driver_user_id: id }).then(function (r) { done(r, 'มอบหมายงานแล้ว'); })).catch(fail);
     });
+    act('trips', function () { openTripEditor(dr, o); });
     act('edit', function () {
       var m = U.modal({
         title: 'แก้ไขข้อมูลออเดอร์', size: 'lg',
         html: '<div class="grid sm:grid-cols-2 gap-x-3">' +
           field('ชื่อผู้สั่งซื้อ', inp('customer_name', o.customer_name)) + field('บริษัท / หน้างาน', inp('company_name', o.company_name)) +
-          field('ผู้ซื้อบนใบกำกับภาษี', sel('tax_buyer_type', [['', 'ไม่ระบุ'], ['COMPANY', 'นิติบุคคล / ผู้ประกอบการจด VAT'], ['PERSON', 'บุคคลธรรมดา']], o.tax_buyer_type || ''),
+          field('ผู้ซื้อบนใบกำกับภาษี', sel('tax_buyer_type', [['', 'ใบกำกับภาษีอย่างย่อ (ไม่ระบุผู้ซื้อ)'], ['COMPANY', 'เต็มรูป: นิติบุคคล / ผู้ประกอบการจด VAT'], ['PERSON', 'เต็มรูป: บุคคลธรรมดา']], o.tax_buyer_type || ''),
             'นิติบุคคลและผู้ประกอบการจด VAT ต้องมีเลขผู้เสียภาษี + สาขา • บุคคลธรรมดาไม่บังคับเลขประจำตัวประชาชน', 'sm:col-span-2') +
           field('เลขผู้เสียภาษี / เลขประจำตัวประชาชน', inp('tax_id', o.tax_id, 'inputmode="numeric" maxlength="13"')) + field('สำนักงานใหญ่ / สาขา', inp('tax_branch', o.tax_branch)) +
           field('ที่อยู่ออกใบกำกับภาษี', inp('billing_address', o.billing_address), '', 'sm:col-span-2') +
           field('วันที่นัดรับ', inp('scheduled_date', o.scheduled_date, 'type="date"')) + field('ช่วงเวลา', sel('scheduled_time_slot', slotOptions(o.scheduled_time_slot), o.scheduled_time_slot)) +
-          field('ทะเบียนรถ', inp('truck_plate', o.truck_plate)) + field('ชื่อคนขับ', inp('driver_name', o.driver_name)) +
-          field('เบอร์คนขับ', inp('driver_phone', o.driver_phone, 'inputmode="tel"')) + field('บันทึกภายใน', inp('admin_notes', o.admin_notes)) + '</div>',
+          (o.trip_count > 1 ? '<div class="wp-alert wp-alert-info text-sm sm:col-span-2 mb-3">ออเดอร์นี้มี ' + esc(o.trip_count) + ' เที่ยว — แก้รถ/คนขับของแต่ละเที่ยวได้ที่ปุ่ม “แก้แผนเที่ยวรถ”</div>' + field('บันทึกภายใน', inp('admin_notes', o.admin_notes), '', 'sm:col-span-2')
+            : field('ทะเบียนรถ', inp('truck_plate', o.truck_plate)) + field('ชื่อคนขับ', inp('driver_name', o.driver_name)) +
+              field('เบอร์คนขับ', inp('driver_phone', o.driver_phone, 'inputmode="tel"')) + field('บันทึกภายใน', inp('admin_notes', o.admin_notes))) + '</div>',
         footer: '<button class="wp-btn wp-btn-gold" type="button" data-save>บันทึก</button>'
       });
       m.foot.querySelector('[data-save]').addEventListener('click', function () {
@@ -494,6 +855,76 @@
     var dr = U.drawer({ title: 'Customer 360°', html: skeleton(5) });
     api('admin.customer360', { member_id: memberId }).then(function (d) { renderCustomer(dr, d); }, function (e) { fail(e); dr.close(); });
   }
+  /* ----------------------- เงินฝาก / เครดิตของลูกค้า (วางเงินเป็นก้อนแล้วทยอยรับหิน) ----------------------- */
+  var LEDGER_LABEL = { DEPOSIT: 'วางเงิน', CHARGE: 'ค่าหิน', REFUND: 'คืนเงิน', ADJUST: 'ปรับยอด' };
+  function accountHtml(d) {
+    var a = d.account || {};
+    var head = '<div class="wp-card wp-card-pad" id="c-acct"><div class="flex flex-wrap items-center gap-2 mb-2"><div class="wp-card-title flex-1">💳 เงินฝาก / เครดิต</div>' +
+      (a.enabled ? '<span class="wp-badge wp-badge-green">เปิดใช้แล้ว</span>' : '<span class="wp-badge wp-badge-slate">ยังไม่เปิด</span>') + '</div>';
+    if (!a.enabled) {
+      return head + '<p class="wp-muted text-sm mb-3">สำหรับลูกค้าที่วางเงินไว้เป็นก้อนแล้วทยอยมารับหิน (หรือลูกค้าเครดิต) — ระบบตัดยอดทุกเที่ยวตามน้ำหนักจริง และโรงโม่ไม่ต้องเก็บเงิน</p>' +
+        (isSuper() ? '<button class="wp-btn wp-btn-primary wp-btn-sm" type="button" data-acct="enable">เปิดบัญชีเงินฝาก/เครดิตให้ลูกค้ารายนี้</button>'
+          : '<div class="wp-muted text-sm">ผู้บริหารเป็นผู้เปิดบัญชีให้ลูกค้า</div>') + '</div>';
+    }
+    return head +
+      '<div class="grid grid-cols-2 gap-3"><div class="kpi"><div class="v" style="color:' + (a.balance < 0 ? '#B91C1C' : '#0B234A') + '">' + U.money(a.balance) + '</div><div class="l">ยอดคงเหลือ (บาท)</div></div>' +
+      '<div class="kpi"><div class="v">' + U.money(a.credit_limit) + '</div><div class="l">วงเงินเครดิต (บาท)</div></div></div>' +
+      '<div class="flex flex-wrap gap-2 mt-3"><button class="wp-btn wp-btn-gold wp-btn-sm" type="button" data-acct="DEPOSIT">' + U.icon('plus') + 'รับเงินฝาก</button>' +
+      '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-acct="REFUND">คืนเงินให้ลูกค้า</button>' +
+      (isSuper() ? '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-acct="ADJUST">ปรับยอด</button>' +
+        '<button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-acct="limit">ตั้งวงเงินเครดิต</button>' +
+        '<button class="wp-btn wp-btn-ghost wp-btn-sm" type="button" data-acct="disable">ปิดบัญชี</button>' : '') + '</div>' +
+      ((d.ledger || []).length ? '<div class="wp-table-wrap mt-3"><table class="wp-table"><thead><tr><th>วันที่</th><th>รายการ</th><th class="r">จำนวน</th><th class="r">คงเหลือ</th></tr></thead><tbody>' +
+        d.ledger.map(function (e) {
+          return '<tr><td class="text-sm">' + esc(U.thaiDate(e.created_at, true)) + '</td><td class="text-sm">' + esc(LEDGER_LABEL[e.entry_type] || e.entry_type) +
+            (e.note ? '<div class="wp-muted text-xs">' + esc(e.note) + '</div>' : '') + '</td><td class="r num" style="color:' + (e.amount < 0 ? '#B91C1C' : '#166534') + '">' +
+            (e.amount > 0 ? '+' : '') + U.money(e.amount) + '</td><td class="r num">' + U.money(e.balance_after) + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="wp-muted text-sm mt-3">ยังไม่มีรายการ — กด “รับเงินฝาก” เมื่อลูกค้าวางเงิน</div>') + '</div>';
+  }
+  function bindAccount(dr, d) {
+    var m = d.member;
+    function reload(msg) {
+      return api('admin.customer360', { member_id: m.member_id }).then(function (nd) { renderCustomer(dr, nd); if (msg) U.toast(msg, 'ok'); });
+    }
+    U.qsa('[data-acct]', dr.body).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var kind = b.getAttribute('data-acct');
+        if (kind === 'enable' || kind === 'disable') {
+          U.confirm({
+            title: kind === 'enable' ? 'เปิดบัญชีเงินฝาก/เครดิต' : 'ปิดบัญชีเงินฝาก/เครดิต',
+            message: kind === 'enable' ? 'ลูกค้ารายนี้จะเลือก “ตัดจากเงินฝาก” ได้ และแอดมินตั้งออเดอร์เป็นตัดเงินฝากได้' : 'ออเดอร์ใหม่จะตัดจากเงินฝากไม่ได้ (ยอดคงเหลือและรายการเดิมยังอยู่)',
+            okText: kind === 'enable' ? 'เปิดบัญชี' : 'ปิดบัญชี'
+          }).then(function (yes) {
+            if (yes) api('admin.accountSave', { member_id: m.member_id, account_enabled: kind === 'enable' }).then(function () { return reload(kind === 'enable' ? 'เปิดบัญชีแล้ว' : 'ปิดบัญชีแล้ว'); }).catch(fail);
+          });
+          return;
+        }
+        if (kind === 'limit') {
+          U.prompt({ title: 'วงเงินเครดิต (บาท)', label: 'ยอดคงเหลือติดลบได้ไม่เกินเท่านี้ (0 = ต้องมีเงินฝากพอ)', value: String((d.account || {}).credit_limit || 0), okText: 'บันทึก' }).then(function (val) {
+            if (val === null) return;
+            api('admin.accountSave', { member_id: m.member_id, credit_limit: U.num(val) }).then(function () { return reload('บันทึกวงเงินเครดิตแล้ว'); }).catch(fail);
+          });
+          return;
+        }
+        var title = { DEPOSIT: 'รับเงินฝากจากลูกค้า', REFUND: 'คืนเงินให้ลูกค้า', ADJUST: 'ปรับยอดบัญชี' }[kind];
+        var md = U.modal({
+          title: title,
+          html: field(kind === 'ADJUST' ? 'จำนวนเงิน (ใส่เครื่องหมายลบเพื่อลดยอด)' : 'จำนวนเงิน (บาท)', inp('amount', '', 'inputmode="decimal" placeholder="เช่น 100000"')) +
+            (kind === 'ADJUST' ? '' : field('ช่องทาง', sel('method', [['TRANSFER', 'เงินโอน'], ['CASH', 'เงินสด'], ['CHEQUE', 'เช็คธนาคาร']], 'TRANSFER'))) +
+            field(kind === 'ADJUST' ? 'เหตุผล (จำเป็น)' : 'หมายเหตุ', inp('note', '', 'maxlength="200"')),
+          footer: '<button class="wp-btn wp-btn-gold" type="button" data-save>บันทึก</button>'
+        });
+        md.foot.querySelector('[data-save]').addEventListener('click', function () {
+          var v = vals(md.body);
+          U.busy(this, api('admin.accountDeposit', { member_id: m.member_id, kind: kind, amount: U.num(v.amount), method: v.method, note: v.note }).then(function () {
+            md.close();
+            return reload('บันทึกแล้ว');
+          })).catch(fail);
+        });
+      });
+    });
+  }
+
   function renderCustomer(dr, d) {
     var m = d.member, s = d.stats;
     dr.setTitle('Customer 360° — ' + (m.company_name || m.full_name));
@@ -509,6 +940,7 @@
       '<div class="kpi"><div class="v">' + U.money(s.total_spent_amount) + '</div><div class="l">ยอดซื้อสะสม (บาท)</div></div>' +
       '<div class="kpi"><div class="v">' + U.qty(s.total_quantity_ordered) + '</div><div class="l">ปริมาณสะสม</div></div>' +
       '<div class="kpi"><div class="v">' + U.money(s.avg_order_value) + '</div><div class="l">เฉลี่ยต่อออเดอร์ (บาท)</div></div></div>' +
+      accountHtml(d) +
       '<div class="wp-card wp-card-pad" id="c-form"><div class="wp-card-title mb-3">' + U.icon('edit') + 'บันทึกช่วยจำภายใน & ระดับราคา</div>' +
       field('ระดับราคาของลูกค้า (ใช้เมื่อลูกค้าล็อกอินสั่งซื้อ)', sel('price_tier', [[1, 'ราคา 1 (หน้าร้าน)'], [2, 'ราคา 2'], [3, 'ราคา 3'], [4, 'ราคา 4']], U.num(d.member.price_tier) || 1)) +
       field('บันทึกช่วยจำของแอดมิน (ลูกค้าไม่เห็น)', '<textarea class="wp-textarea" name="admin_internal_notes" placeholder="เช่น ชอบรับช่วงเช้า / เครดิตดี / ต้องโทรยืนยันก่อน">' + esc(m.admin_internal_notes) + '</textarea>') +
@@ -532,7 +964,8 @@
             return '<a class="wp-badge wp-badge-navy" target="_blank" rel="noopener" href="' + esc(dc.url) + '">📄 ' + esc(dc.doc_number) + '</a>';
           }).join('') + '</div>' : '') + '</div>';
       }).join('') : U.empty('📭', 'ยังไม่มีออเดอร์')) + '</div></div>';
-    dr.body.querySelector('[data-save]').addEventListener('click', function () {
+    bindAccount(dr, d);
+    dr.body.querySelector('#c-form [data-save]').addEventListener('click', function () {
       var v = vals(dr.body.querySelector('#c-form'));
       U.busy(this, api('admin.saveCustomer', { member_id: m.member_id, price_tier: v.price_tier, admin_internal_notes: v.admin_internal_notes }).then(function (nd) {
         renderCustomer(dr, nd); U.toast('บันทึกแล้ว', 'ok');

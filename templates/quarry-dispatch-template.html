@@ -62,12 +62,21 @@
     <td class="k">รูปแบบ</td><td class="v">{{DELIVERY_TYPE_LABEL}}</td>
     <td class="k">รหัสออเดอร์</td><td class="v"><b>{{ORDER_CODE}}</b></td>
   </tr>
+  <!--IF:PAYMENT_NOTE--><tr><td class="k">การชำระเงิน</td><td class="v" colspan="3"><b>{{PAYMENT_NOTE}}</b></td></tr><!--ENDIF:PAYMENT_NOTE-->
 </table>
 
 <table class="items" style="margin-top:12px">
   <tr><th style="width:9%">ลำดับ</th><th style="width:13%">รหัส</th><th>สินค้าที่ต้องตัก</th><th style="width:17%">จำนวน</th><th style="width:12%">หน่วย</th></tr>
   {{{ITEM_ROWS_NOPRICE}}}
 </table>
+
+<!--IF:TRIP_ROWS-->
+<div style="margin-top:12px; font-weight:bold; color:#0B234A">ตารางเที่ยวรถ ({{TRIP_COUNT}} เที่ยว) — รถแต่ละคันรับหินตามจำนวนในตารางนี้</div>
+<table class="items" style="margin-top:4px">
+  <tr><th style="width:9%">เที่ยว</th><th style="width:22%">ทะเบียนรถ</th><th>พนักงานขับรถ</th><th style="width:26%">สินค้า</th><th style="width:15%">จำนวน</th></tr>
+  {{{TRIP_ROWS}}}
+</table>
+<!--ENDIF:TRIP_ROWS-->
 
 <div style="margin-top:14px; font-weight:bold; color:#0B234A">บันทึกการชั่งน้ำหนัก (สำหรับเจ้าหน้าที่โรงโม่ — หรือบันทึกในระบบที่หน้า quarry.html)</div>
 <table class="fill" style="margin-top:6px">
