@@ -6,7 +6,7 @@
  *  LIFF_ID : LIFF ID ของ LINE (ถ้าใช้ล็อกอินอัตโนมัติผ่าน LINE) เว้นว่างได้
  */
 window.WPAT_CONFIG = {
-  API_URL: '',
+  API_URL: 'https://script.google.com/macros/s/AKfycbwqvgJPJgZKdHIw6F34n7gOOtCrLi3P6ma3W23VSASUNXikcivBj3jC4CyjqrQCpJWZ/exec',
   LIFF_ID: '',
   COMPANY_NAME: 'W PAT CO.,LTD.',
   COMPANY_NAME_TH: 'บริษัท ดับบลิว พัทธ์ จำกัด',

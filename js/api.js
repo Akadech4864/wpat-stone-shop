@@ -12,6 +12,23 @@
 (function () {
   var cfg = window.WPAT_CONFIG || {};
   var DEMO = !cfg.API_URL;
+
+  /* เครื่องที่เคยใช้โหมดเดโม: รหัสออเดอร์และ Session ของเดโมใช้กับระบบจริงไม่ได้ (และรหัสที่ไม่มีจริงจะถูกนับเป็นการเดารหัส)
+     → ครั้งแรกที่เปิดระบบจริง ย้ายรหัสเดโมไปพักไว้ และล้าง Session เดโม — ทำครั้งเดียวต่อเครื่อง */
+  if (!DEMO) {
+    try {
+      if (!localStorage.getItem('wpat_live')) {
+        if (localStorage.getItem('wpat_demo_db_v2') || localStorage.getItem('wpat_demo_db_v1')) {
+          var demoCodes = localStorage.getItem('wpat_recent_codes');
+          if (demoCodes) localStorage.setItem('wpat_recent_codes_demo', demoCodes);
+          localStorage.removeItem('wpat_recent_codes');
+          localStorage.removeItem('wpat_member_session');
+          localStorage.removeItem('wpat_staff_session');
+        }
+        localStorage.setItem('wpat_live', '1');
+      }
+    } catch (e) { /* โหมดส่วนตัว */ }
+  }
   var demoReady = null;
 
   function loadDemo() {

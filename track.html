@@ -143,7 +143,7 @@
         '<div class="font-display font-semibold text-lg flex items-center gap-2">' + U.icon('truck') +
         (st === 'PICKUP_ISSUED' ? 'พร้อมเข้ารับหินแล้ว' : 'กำลังทยอยรับหิน — เสร็จแล้ว ' + o.trips_done + '/' + o.trips.length + ' เที่ยว') + '</div>' +
         '<div class="text-slate-300 text-sm">นัดรับ ' + esc(schedule) + (multi ? ' • ' + o.trips.length + ' เที่ยว' : '') + '</div></div>' +
-        '<div class="wp-card-pad"><p class="mb-3">ส่ง <b>ลิงก์บัตรคิวรับหิน</b> ให้คนขับรถทาง LINE — คนขับเปิดได้ทันทีไม่ต้องล็อกอิน มี QR ยื่นหน้าโรงโม่และแผนที่นำทาง <span class="wp-muted">(คนขับจะไม่เห็นราคาและข้อมูลการเงิน)</span>' +
+        '<div class="wp-card-pad"><p class="mb-3">ส่ง <b>ลิงก์บัตรคิวรับหิน</b> ให้คนขับรถทาง LINE — คนขับเปิดได้ทันทีไม่ต้องล็อกอิน มี QR ยื่นหน้าโรงโม่และแผนที่นำทาง' + (o.money && o.money.terms === 'ON_PICKUP' ? '' : ' <span class="wp-muted">(คนขับจะไม่เห็นราคาและข้อมูลการเงิน)</span>') +
         (multi ? '<br><b>ลิงก์เดียวใช้ได้กับรถทุกคัน</b> — คนขับแต่ละคันเปิดแล้วเลือกเที่ยวของตัวเอง หรือกด “ส่งลิงก์ให้คันนี้” ที่รายการเที่ยวรถด้านล่าง' : '') + '</p>' +
         payHint(o) +
         '<div class="grid sm:grid-cols-3 gap-2">' +
