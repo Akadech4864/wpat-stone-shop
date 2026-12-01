@@ -116,6 +116,16 @@ html .wp-btn-line:hover { background: #05B34C; }
 .wp-textarea { min-height: 88px; resize: vertical; }
 .wp-input:focus, .wp-select:focus, .wp-textarea:focus { border-color: var(--navy); box-shadow: 0 0 0 3px rgba(11,35,74,.12); outline: none; }
 .wp-input::placeholder, .wp-textarea::placeholder { color: #94A3B8; }
+/* ปุ่มแสดง/ซ่อนรหัสผ่าน: วางทับขอบขวาของช่องกรอก */
+input.wp-pass { display: block; height: 48px; padding-right: 3.2rem; }
+input.wp-pass::-ms-reveal { display: none; }
+html .wp-pass-btn { position: relative; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: -46px 2px 2px auto; border: 0; border-radius: .7rem; background: transparent; color: #64748B; cursor: pointer; }
+html .wp-pass-btn:hover { color: var(--navy); }
+html .wp-pass-btn:focus-visible { outline: 3px solid rgba(234,179,56,.55); }
+html .wp-link { border: 0; background: none; padding: .55rem .4rem; min-height: 44px; color: var(--navy); text-decoration: underline; cursor: pointer; font: inherit; font-size: .9rem; }
+input.wp-code { text-align: center; font-size: 1.5rem; letter-spacing: .4em; font-variant-numeric: tabular-nums; }
+.wp-remember { display: flex; align-items: center; gap: .6rem; min-height: 44px; margin: -.2rem 0 .7rem; cursor: pointer; }
+.wp-remember input { width: 20px; height: 20px; accent-color: var(--navy); flex: none; }
 .wp-help { font-size: .8rem; color: var(--muted); margin-top: .25rem; }
 .wp-field { margin-bottom: .85rem; }
 .wp-alert { border-radius: .8rem; padding: .7rem .9rem; font-size: .92rem; border: 1px solid; }

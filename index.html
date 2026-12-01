@@ -40,7 +40,7 @@
   var cart = [];          // [{ product_id, quantity }]
   var form = {};          // ค่าฟอร์มสั่งซื้อ
   var st = {
-    route: '', cat: '', q: '', how: 0, authTab: 'login', afterLogin: '',
+    route: '', cat: '', q: '', how: 0, auth: null, afterLogin: '',
     done: null, history: null, points: null, trucks: null, fee: 0, feeSeq: 0,
     draft: {},        // จำนวนที่พิมพ์ค้างไว้บนการ์ดหน้าแรก (ยังไม่ได้ใส่ตะกร้า) { product_id: 'ค่าที่พิมพ์' }
     pick: {},         // หินที่แตะเลือกไว้ในแคตตาล็อกย่อหน้าสั่งซื้อ (ยังไม่ได้กดเพิ่ม)
@@ -1891,7 +1891,7 @@
         if (e && e.code === 'MEMBER_LOGIN_REQUIRED') {
           m.close();
           U.toast(e.message, 'error');
-          st.authTab = 'login'; st.afterLogin = st.route;
+          st.auth = null; st.afterLogin = st.route;
           go2('profile');
           return;
         }
@@ -2306,35 +2306,72 @@
   }
 
   /* ================================================================== สมาชิก / โปรไฟล์ */
+  /* ช่องเดียวจบ: ใส่เบอร์โทรหรืออีเมล — ระบบเลือกทางให้เอง
+       อีเมล → รับรหัส 6 หลัก (สมัครและเข้าสู่ระบบเป็นขั้นตอนเดียวกัน ไม่ต้องตั้งรหัสผ่าน)
+       เบอร์ → ใส่ PIN แล้วเลือก เข้าสู่ระบบ / สมัครใหม่      LINE → กดปุ่มเดียว */
+  function authErr(e) {
+    if (e && e.code === 'NEED_ORDER_PROOF') {
+      var box = byId('ix-proof');
+      if (box) { box.hidden = false; byId('ix-r-proof').focus(); }
+    }
+    fail(e);
+  }
+  function authRegister(f, btn) {
+    var pw = f.password.value;
+    if (pw.length < 6) { U.toast('PIN ต้องยาวอย่างน้อย 6 ตัว', 'error'); f.password.focus(); return; }
+    U.busy(btn, WPAuth.memberRegister({ phone: st.auth.id, password: pw, proof_tracking_code: String(f.proof_tracking_code.value || '').trim().toUpperCase() })).then(afterAuth).catch(authErr);
+  }
+  function authSend(btn) {
+    var a = st.auth;
+    return U.busy(btn, WPAPI.call('auth.emailCode', { email: a.id }, { noToken: true })).then(function () {
+      st.auth = { step: 'code', id: a.id };
+      U.toast('ส่งรหัสไปที่อีเมลแล้ว', 'ok');
+      render();
+    }).catch(fail);
+  }
+  function authForgot(btn) {
+    var a = st.auth;
+    U.busy(btn, WPAuth.forgot(a.id)).then(function () { st.auth = { step: 'forgot', id: a.id }; render(); }).catch(fail);
+  }
   function renderAuth(v) {
-    var liffBtn = (window.WPLiff && WPLiff.state.available && !WPLiff.state.loggedIn)
+    var a = st.auth || { step: 'id', id: '' };
+    var mailOk = !!(boot.flags && boot.flags.email_login);
+    var change = '<button type="button" class="wp-link" data-act="auth-back">เปลี่ยน' + (a.id.indexOf('@') >= 0 ? 'อีเมล' : 'เบอร์') + '</button>';
+    var liffBtn = (a.step === 'id' && window.WPLiff && WPLiff.state.available && !WPLiff.state.loggedIn)
       ? '<button type="button" class="wp-btn wp-btn-line wp-btn-block wp-btn-lg" data-act="line-login">' + U.icon('line') + 'เข้าสู่ระบบด้วย LINE</button>' +
-        '<div class="flex items-center gap-3 my-4 wp-muted text-sm"><span class="flex-1 border-t border-slate-200"></span>หรือใช้เบอร์โทรศัพท์<span class="flex-1 border-t border-slate-200"></span></div>' : '';
-    var demo = WPAPI.isDemo ? '<div class="wp-alert wp-alert-warn mb-4">โหมดเดโม — ทดลองเข้าสู่ระบบด้วยเบอร์ <b>0812345678</b> รหัสผ่าน <b>123456</b></div>' : '';
-    var isLogin = st.authTab !== 'register';
-    var formHtml = isLogin
-      ? '<form data-form="login" novalidate>' +
-        '<div class="wp-field"><label class="wp-label" for="ix-l-phone">เบอร์โทรศัพท์</label><input class="wp-input" id="ix-l-phone" name="phone" type="tel" inputmode="tel" autocomplete="username" placeholder="08x-xxx-xxxx" maxlength="20"' + (WPAPI.isDemo ? ' value="0812345678"' : '') + '></div>' +
-        '<div class="wp-field"><label class="wp-label" for="ix-l-pass">รหัสผ่าน / PIN</label><input class="wp-input" id="ix-l-pass" name="password" type="password" autocomplete="current-password" maxlength="100"' + (WPAPI.isDemo ? ' value="123456"' : '') + '></div>' +
-        '<button class="wp-btn wp-btn-gold wp-btn-block wp-btn-lg">เข้าสู่ระบบ</button>' +
-        '<p class="wp-muted text-sm text-center mt-3 mb-0">ลืมรหัสผ่าน? กรุณาติดต่อแอดมินเพื่อยืนยันตัวตน</p></form>'
-      : '<form data-form="register" novalidate>' +
-        '<div class="wp-field"><label class="wp-label" for="ix-r-name">ชื่อ-นามสกุล <span class="req">*</span></label><input class="wp-input" id="ix-r-name" name="full_name" autocomplete="name" maxlength="120"></div>' +
-        '<div class="wp-field"><label class="wp-label" for="ix-r-phone">เบอร์โทรศัพท์ <span class="req">*</span></label><input class="wp-input" id="ix-r-phone" name="phone" type="tel" inputmode="tel" autocomplete="username" placeholder="08x-xxx-xxxx" maxlength="20"></div>' +
-        '<div class="wp-field"><label class="wp-label" for="ix-r-pass">ตั้งรหัสผ่าน / PIN <span class="req">*</span></label><input class="wp-input" id="ix-r-pass" name="password" type="password" autocomplete="new-password" maxlength="100"><div class="wp-help">อย่างน้อย 6 ตัว</div></div>' +
-        '<div class="wp-field"><label class="wp-label" for="ix-r-company">ชื่อบริษัท / หน้างาน</label><input class="wp-input" id="ix-r-company" name="company_name" autocomplete="organization" placeholder="ไม่บังคับ" maxlength="160"></div>' +
-        '<div class="wp-field" id="ix-proof" hidden><div class="wp-alert wp-alert-warn mb-2">เบอร์นี้เคยมีประวัติสั่งซื้อ กรุณากรอกรหัสออเดอร์เดิมเพื่อยืนยันว่าเป็นเจ้าของเบอร์</div>' +
-        '<label class="wp-label" for="ix-r-proof">รหัสออเดอร์เดิม (WP-...) <span class="req">*</span></label>' +
+        '<div class="flex items-center gap-3 my-4 wp-muted text-sm"><span class="flex-1 border-t border-slate-200"></span>หรือ<span class="flex-1 border-t border-slate-200"></span></div>' : '';
+    var demo = WPAPI.isDemo && a.step === 'id' ? '<div class="wp-alert wp-alert-warn mb-4">โหมดเดโม — เบอร์ <b>0812345678</b> PIN <b>123456</b> หรือใส่อีเมลใดก็ได้ แล้วดูรหัสที่ปุ่ม LINE ด้านบน</div>' : '';
+    var who = '<div class="flex items-center justify-between gap-2 mb-3"><b class="num" style="overflow-wrap:anywhere">' + esc(a.id) + '</b>' + change + '</div>';
+    var tel = (boot.company && boot.company.phone) || '';
+    var formHtml;
+    if (a.step === 'code') {
+      formHtml = '<form data-form="auth-code" novalidate>' + who + '<p class="wp-muted mt-0 mb-2">ใส่รหัส 6 หลักที่ส่งไปทางอีเมล</p><div class="wp-field">' + WPAuth.CODE_INPUT + '</div>' +
+        '<button class="wp-btn wp-btn-gold wp-btn-block wp-btn-lg">เข้าสู่ระบบ</button><div class="text-center mt-1"><button type="button" class="wp-link" data-act="auth-resend">ส่งรหัสใหม่</button></div></form>';
+    } else if (a.step === 'pin') {
+      formHtml = '<form data-form="auth-pin" novalidate>' + who +
+        '<input type="text" name="username" autocomplete="username" value="' + esc(a.id) + '" hidden>' +
+        '<div class="wp-field"><label class="wp-label" for="ix-l-pass">PIN / รหัสผ่าน</label><input class="wp-input" id="ix-l-pass" name="password" type="password" autocomplete="current-password" placeholder="6 ตัวขึ้นไป" maxlength="100"' + (WPAPI.isDemo && a.id === '0812345678' ? ' value="123456"' : '') + '></div>' +
+        '<div class="wp-field" id="ix-proof" hidden><div class="wp-alert wp-alert-warn mb-2">เบอร์นี้เคยสั่งซื้อแล้ว ใส่รหัสออเดอร์เดิมเพื่อยืนยันว่าเป็นเจ้าของเบอร์</div>' +
         '<input class="wp-input num" id="ix-r-proof" name="proof_tracking_code" placeholder="WP-000000-XXXXX" autocapitalize="characters" autocomplete="off" maxlength="24" style="text-transform:uppercase"></div>' +
-        '<button class="wp-btn wp-btn-gold wp-btn-block wp-btn-lg">สมัครสมาชิก</button></form>';
+        '<button class="wp-btn wp-btn-gold wp-btn-block wp-btn-lg">เข้าสู่ระบบ</button>' +
+        '<button type="button" class="wp-btn wp-btn-outline wp-btn-block wp-btn-lg mt-2" data-act="auth-register">สมัครใหม่ด้วยเบอร์และ PIN นี้</button>' +
+        '<div class="text-center mt-1"><button type="button" class="wp-link" data-act="auth-forgot">ลืม PIN?</button></div></form>';
+    } else if (a.step === 'forgot') {
+      formHtml = '<form data-form="auth-reset" novalidate>' + who + '<p class="wp-muted mt-0 mb-2">ถ้าเบอร์นี้ผูกอีเมลไว้ ระบบส่งรหัส 6 หลักไปแล้ว</p><div class="wp-field">' + WPAuth.CODE_INPUT + '</div>' +
+        '<div class="wp-field"><label class="wp-label" for="ix-n-pass">PIN ใหม่</label><input class="wp-input" id="ix-n-pass" name="password" type="password" autocomplete="new-password" placeholder="6 ตัวขึ้นไป" maxlength="100"></div>' +
+        '<button class="wp-btn wp-btn-gold wp-btn-block wp-btn-lg">ตั้ง PIN ใหม่</button>' +
+        '<p class="wp-muted text-sm text-center mt-3 mb-0">ไม่ได้ผูกอีเมลไว้? ติดต่อแอดมิน' + (tel ? ' <a class="underline num" href="tel:' + esc(tel) + '">' + esc(tel) + '</a>' : '') + '</p></form>';
+    } else {
+      formHtml = '<form data-form="auth-id" novalidate><div class="wp-field"><label class="wp-label" for="ix-l-id">' + (mailOk ? 'เบอร์โทร หรือ อีเมล' : 'เบอร์โทร') + '</label>' +
+        '<input class="wp-input" id="ix-l-id" name="account" type="text" inputmode="' + (mailOk ? 'email' : 'tel') + '" autocapitalize="none" spellcheck="false" autocomplete="username" maxlength="120" value="' + esc(a.id || (WPAPI.isDemo ? '0812345678' : '')) + '"></div>' +
+        '<button class="wp-btn wp-btn-gold wp-btn-block wp-btn-lg">ต่อไป</button>' +
+        '<p class="wp-muted text-sm text-center mt-3 mb-0">สมัครและเข้าสู่ระบบในขั้นตอนเดียว</p></form>';
+    }
     var perks = [['refresh', 'สั่งซ้ำได้ไว', 'ระบบเติมชื่อ เบอร์โทร และข้อมูลใบกำกับภาษีให้อัตโนมัติ'], ['truck', 'ทะเบียนรถประจำ', 'บันทึกทะเบียนรถและเบอร์คนขับไว้เลือกใช้ในคลิกเดียว'],
       ['folder', 'คลังเอกสารส่วนตัว', 'ดูประวัติและดาวน์โหลดใบเสร็จ ใบสั่งของ ย้อนหลังได้ทุกเมื่อ']];
     v.innerHTML = '<div class="grid md:grid-cols-5 gap-5 items-start max-w-4xl mx-auto">' +
       '<div class="md:col-span-3 wp-card wp-card-pad" style="border-top:5px solid #EAB338">' +
       '<h1 class="font-display font-semibold text-xl text-[#0B234A] mb-3">สมาชิก W PAT</h1>' + demo + liffBtn +
-      '<div class="wp-tabs mb-4" role="tablist">' +
-      '<button type="button" role="tab" aria-selected="' + isLogin + '" class="wp-tab' + (isLogin ? ' active' : '') + '" data-act="auth-tab" data-tab="login">เข้าสู่ระบบ</button>' +
-      '<button type="button" role="tab" aria-selected="' + !isLogin + '" class="wp-tab' + (!isLogin ? ' active' : '') + '" data-act="auth-tab" data-tab="register">สมัครสมาชิก</button></div>' +
       formHtml + '</div>' +
       '<div class="md:col-span-2 flex flex-col gap-3">' + perks.map(function (p) {
         return '<div class="wp-card wp-card-pad flex gap-3 items-start"><div class="ix-how-ico" style="width:44px;height:44px">' + U.icon(p[0]) + '</div>' +
@@ -2389,7 +2426,7 @@
     v.innerHTML = '<div class="max-w-4xl mx-auto flex flex-col gap-5">' +
       '<div class="wp-card wp-card-pad flex flex-wrap items-center gap-4" style="border-top:5px solid #EAB338">' +
       '<div class="flex items-center justify-center rounded-full" style="width:60px;height:60px;background:#0B234A;color:#EAB338;flex:none">' + U.icon('user', 'w-8 h-8') + '</div>' +
-      '<div class="flex-1" style="min-width:180px"><h1 class="font-display font-semibold text-xl text-[#0B234A]">' + esc(m.full_name || 'สมาชิก') + '</h1>' +
+      '<div class="flex-1" style="min-width:180px"><h1 class="font-display font-semibold text-xl text-[#0B234A]" style="overflow-wrap:anywhere">' + esc(m.full_name || m.email || m.phone || 'สมาชิก') + '</h1>' +
       '<div class="wp-muted">' + esc(m.phone || 'ยังไม่ได้ระบุเบอร์โทร') + (m.company_name ? ' • ' + esc(m.company_name) : '') + '</div>' +
       '<div class="mt-2 flex flex-wrap gap-2"><span class="wp-badge wp-badge-' + seg[1] + '">' + seg[0] + '</span>' +
       '<span class="wp-badge wp-badge-slate">สั่งสำเร็จ ' + U.qty(m.total_orders_count) + ' ครั้ง</span>' +
@@ -2401,11 +2438,11 @@
 
       (loyalty ? '<div class="wp-card wp-card-pad"><div class="wp-card-title mb-2">' + U.icon('star') + '<span>คะแนนสะสม</span></div><div id="ix-points"></div></div>' : '') +
 
-      '<form class="wp-card wp-card-pad" data-form="profile" novalidate>' +
-      '<div class="wp-card-title mb-3">' + U.icon('edit') + '<span>ข้อมูลของฉัน</span></div>' +
+      '<form class="wp-card wp-card-pad" data-form="profile" novalidate><details' + (st.profileOpen ? ' open' : '') + '>' +
+      '<summary class="wp-card-title" style="cursor:pointer;min-height:44px">' + U.icon('edit') + '<span class="flex-1">ข้อมูลของฉัน</span><span class="wp-muted text-sm font-normal">ไม่ต้องกรอกก็สั่งได้</span></summary><div class="mt-3"></div>' +
       '<div class="grid sm:grid-cols-2 gap-x-4">' +
-      pf('ชื่อ-นามสกุล', 'full_name', m.full_name, { req: true, attrs: ' autocomplete="name" maxlength="120"' }) +
-      pf('เบอร์โทรศัพท์', 'phone', m.phone, { req: true, attrs: ' type="tel" inputmode="tel" autocomplete="tel" maxlength="20"' }) +
+      pf('ชื่อ-นามสกุล', 'full_name', m.full_name, { attrs: ' autocomplete="name" maxlength="120"' }) +
+      pf('เบอร์โทรศัพท์', 'phone', m.phone, { attrs: ' type="tel" inputmode="tel" autocomplete="tel" maxlength="20"' }) +
       pf('ชื่อบริษัท / หน้างาน', 'company_name', m.company_name, { attrs: ' autocomplete="organization" maxlength="160"' }) +
       pf('เลขประจำตัวผู้เสียภาษี (13 หลัก)', 'tax_id', m.tax_id, { attrs: ' inputmode="numeric" maxlength="17"' }) +
       pf('สำนักงานใหญ่ / สาขาที่', 'tax_branch', m.tax_branch || 'สำนักงานใหญ่', { attrs: ' maxlength="60"' }) +
@@ -2415,16 +2452,19 @@
       '</div>' +
       '<div class="wp-card-title mt-2 mb-2">' + U.icon('truck') + '<span>ทะเบียนรถบรรทุก & คนขับประจำ</span></div>' +
       '<div id="ix-trucks-edit"></div>' +
-      '<div class="mt-4 flex justify-end"><button class="wp-btn wp-btn-gold">' + U.icon('check') + 'บันทึกข้อมูล</button></div></form>' +
+      '<div class="mt-4 flex justify-end"><button class="wp-btn wp-btn-gold">' + U.icon('check') + 'บันทึกข้อมูล</button></div></details></form>' +
 
-      '<form class="wp-card wp-card-pad" data-form="password" novalidate>' +
+      '<div class="wp-card wp-card-pad flex flex-wrap items-center gap-3"><div class="flex-1" style="min-width:180px"><b>อีเมล</b><div class="wp-muted text-sm" style="overflow-wrap:anywhere">' +
+      esc(m.email || 'ยังไม่มี — เพิ่มไว้ใช้ตอนลืม PIN') + '</div></div><button type="button" class="wp-btn wp-btn-outline wp-btn-sm" data-act="link-email">' + (m.email ? 'เปลี่ยน' : 'เพิ่มอีเมล') + '</button></div>' +
+
+      (!m.has_password && !m.can_use_pin ? '' : '<form class="wp-card wp-card-pad" data-form="password" novalidate>' +
       '<div class="wp-card-title mb-3">' + U.icon('settings') + '<span>' + (m.has_password ? 'เปลี่ยนรหัสผ่าน' : 'ตั้งรหัสผ่านสำหรับเข้าผ่านเว็บ') + '</span></div>' +
-      (m.has_password ? '' : '<div class="wp-alert wp-alert-info mb-3">บัญชีนี้เข้าสู่ระบบด้วย LINE — ตั้งรหัสผ่านไว้เพื่อเข้าใช้งานผ่านเว็บเบราว์เซอร์ด้วยเบอร์โทรได้</div>') +
+      (m.has_password ? '' : '<div class="wp-alert wp-alert-info mb-3">ตั้งไว้เพื่อเข้าสู่ระบบด้วยเบอร์โทรได้</div>') +
       '<div class="grid sm:grid-cols-3 gap-x-4">' +
       (m.has_password ? '<div class="wp-field"><label class="wp-label" for="ix-pw-old">รหัสผ่านเดิม</label><input class="wp-input" id="ix-pw-old" name="old_password" type="password" autocomplete="current-password" maxlength="100"></div>' : '') +
       '<div class="wp-field"><label class="wp-label" for="ix-pw-new">รหัสผ่านใหม่</label><input class="wp-input" id="ix-pw-new" name="new_password" type="password" autocomplete="new-password" maxlength="100"><div class="wp-help">อย่างน้อย 6 ตัว</div></div>' +
       '<div class="wp-field"><label class="wp-label" for="ix-pw-new2">ยืนยันรหัสผ่านใหม่</label><input class="wp-input" id="ix-pw-new2" name="confirm_password" type="password" autocomplete="new-password" maxlength="100"></div>' +
-      '</div><div class="flex justify-end"><button class="wp-btn wp-btn-primary">บันทึกรหัสผ่าน</button></div></form>' +
+      '</div><div class="flex justify-end"><button class="wp-btn wp-btn-primary">บันทึกรหัสผ่าน</button></div></form>') +
       '</div>';
     renderTrucksEdit();
     if (loyalty) {
@@ -2455,8 +2495,10 @@
       U.loading(false);
       resetMemberState();
       initForm();
+      st.auth = null;
       U.toast('ยินดีต้อนรับ ' + ((member && member.full_name) || ''), 'ok');
-      var next = st.afterLogin;
+      // สมาชิกใหม่: ไปเลือกหิน/สั่งซื้อต่อเลย ไม่พาไปหน้ากรอกข้อมูล
+      var next = st.afterLogin || (member && !member.full_name && currentRoute() === 'profile' ? (cart.length ? 'order' : 'home') : '');
       st.afterLogin = '';
       if (next && next !== currentRoute()) go(next); else render();
     });
@@ -2731,13 +2773,25 @@
         break;
       case 'to-login':
       case 'to-register':
-        st.authTab = act === 'to-register' ? 'register' : 'login';
+        st.auth = null;
         st.afterLogin = act === 'to-login' ? st.route : '';
         go('profile');
         break;
-      case 'auth-tab':
-        st.authTab = t.getAttribute('data-tab') === 'register' ? 'register' : 'login';
+      case 'auth-back':
+        st.auth = { step: 'id', id: st.auth ? st.auth.id : '' };
         render();
+        break;
+      case 'auth-register':
+        authRegister(t.form, t);
+        break;
+      case 'auth-forgot':
+        authForgot(t);
+        break;
+      case 'auth-resend':
+        authSend(t);
+        break;
+      case 'link-email':
+        WPAuth.linkEmailModal({ current: member && member.email, onDone: function (r) { member = r.member; boot.member = member; render(); } });
         break;
       case 'line-login':
         if (window.WPLiff) WPLiff.login(absUrl('index.html?go=' + encodeURIComponent(st.afterLogin || 'profile')));
@@ -2758,6 +2812,11 @@
   app.addEventListener('input', function (ev) {
     var t = ev.target;
     if (!t || !t.getAttribute) return;
+    if (t.name === 'code' && t.form && t.form.getAttribute('data-form') === 'auth-code' && /^\d{6}$/.test(t.value)) {
+      var go6 = t.form.querySelector('button:not([type="button"])');
+      if (go6 && !go6.disabled) go6.click();
+      return;
+    }
     if (t.hasAttribute('data-search')) { st.q = t.value; renderGrid(); return; }
     if (t === freshQty) freshQty = null;
     if (t.hasAttribute('data-draft')) { st.draft[t.getAttribute('data-draft')] = t.value; return; }
@@ -2882,43 +2941,45 @@
       return;
     }
 
-    if (kind === 'login') {
-      phone = f.phone.value.trim(); pw = f.password.value;
-      if (!validPhone(phone)) { U.toast('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง', 'error'); f.phone.focus(); return; }
-      if (!pw) { U.toast('กรุณากรอกรหัสผ่าน', 'error'); f.password.focus(); return; }
-      U.busy(btn, WPAuth.memberLogin(phone, pw)).then(afterAuth).catch(fail);
+    if (kind === 'auth-id') {
+      var acc = f.account.value.trim();
+      if (acc.indexOf('@') >= 0) {
+        if (!(boot.flags && boot.flags.email_login)) { U.toast('กรุณากรอกเบอร์โทรศัพท์', 'error'); f.account.focus(); return; }
+        st.auth = { step: 'id', id: acc.toLowerCase() };
+        authSend(btn);
+      } else if (validPhone(acc)) {
+        st.auth = { step: 'pin', id: digits(acc) };
+        render();
+        setTimeout(function () { var i = byId('ix-l-pass'); if (i) i.focus(); }, 50);
+      } else { U.toast('กรุณากรอกเบอร์โทรหรืออีเมลให้ถูกต้อง', 'error'); f.account.focus(); }
       return;
     }
-
-    if (kind === 'register') {
-      phone = f.phone.value.trim(); pw = f.password.value;
-      if (!f.full_name.value.trim()) { U.toast('กรุณากรอกชื่อ-นามสกุล', 'error'); f.full_name.focus(); return; }
-      if (!validPhone(phone)) { U.toast('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง', 'error'); f.phone.focus(); return; }
-      if (pw.length < 6) { U.toast('รหัสผ่าน/PIN ต้องยาวอย่างน้อย 6 ตัว', 'error'); f.password.focus(); return; }
-      U.busy(btn, WPAuth.memberRegister({
-        full_name: f.full_name.value.trim(), phone: phone, password: pw, company_name: f.company_name.value.trim(),
-        proof_tracking_code: String(f.proof_tracking_code.value || '').trim().toUpperCase()
-      })).then(afterAuth).catch(function (e) {
-        if (e && e.code === 'NEED_ORDER_PROOF') {
-          var box = byId('ix-proof');
-          if (box) box.hidden = false;
-          f.proof_tracking_code.focus();
-        }
-        fail(e);
-      });
+    if (kind === 'auth-code') {
+      U.busy(btn, WPAuth.emailLogin(st.auth.id, f.code.value)).then(afterAuth).catch(fail);
+      return;
+    }
+    if (kind === 'auth-pin') {
+      if (!f.password.value) { U.toast('กรุณากรอก PIN', 'error'); f.password.focus(); return; }
+      // เปิดช่องยืนยันรหัสออเดอร์อยู่ = กำลังสมัคร
+      if (!byId('ix-proof').hidden) { authRegister(f, btn); return; }
+      U.busy(btn, WPAuth.memberLogin(st.auth.id, f.password.value)).then(afterAuth).catch(authErr);
+      return;
+    }
+    if (kind === 'auth-reset') {
+      if (f.password.value.length < 6) { U.toast('PIN ต้องยาวอย่างน้อย 6 ตัว', 'error'); f.password.focus(); return; }
+      U.busy(btn, WPAuth.resetPassword(st.auth.id, f.code.value, f.password.value)).then(afterAuth).catch(fail);
       return;
     }
 
     if (kind === 'profile') {
       var tax = digits(f.tax_id.value);
-      if (!f.full_name.value.trim()) { U.toast('กรุณากรอกชื่อ-นามสกุล', 'error'); f.full_name.focus(); return; }
-      if (!validPhone(f.phone.value)) { U.toast('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง', 'error'); f.phone.focus(); return; }
+      if (f.phone.value.trim() && !validPhone(f.phone.value)) { U.toast('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง', 'error'); f.phone.focus(); return; }
       if (tax && tax.length !== 13) { U.toast('เลขประจำตัวผู้เสียภาษีต้องมี 13 หลัก', 'error'); f.tax_id.focus(); return; }
       var trucks = (st.trucks || []).map(function (x) {
         return { plate: String(x.plate || '').trim(), driver_name: String(x.driver_name || '').trim(), driver_phone: String(x.driver_phone || '').trim(), capacity: x.capacity || '' };
       }).filter(function (x) { return x.plate; });
       U.busy(btn, WPAPI.call('member.updateProfile', {
-        full_name: f.full_name.value.trim(), phone: f.phone.value.trim(), company_name: f.company_name.value.trim(),
+        full_name: f.full_name.value.trim() || undefined, phone: f.phone.value.trim() || undefined, company_name: f.company_name.value.trim(),
         tax_id: tax, tax_branch: f.tax_branch.value.trim(), billing_address: f.billing_address.value.trim(),
         default_delivery_address: f.default_delivery_address.value.trim(), saved_trucks: trucks
       })).then(function (m) {
@@ -2928,6 +2989,7 @@
         boot.member = member;
         WPAuth.updateMember(member);
         st.trucks = null;
+        st.profileOpen = true;
         initForm();
         U.toast('บันทึกข้อมูลแล้ว', 'ok');
         render();

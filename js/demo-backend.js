@@ -437,7 +437,7 @@ function createGasShim(root) {
     MimeType: { JSON: 'JSON' },
     createTextOutput: function (s) { return { _c: s, setMimeType: function () { return this; }, getContent: function () { return this._c; } }; }
   };
-  var MailApp = { sendEmail: function (m) { state.outbox.push({ at: Date.now(), api: 'email', payload: m }); } };
+  var MailApp = { getRemainingDailyQuota: function () { return root.__WPAT_MAIL_QUOTA === undefined ? 100 : root.__WPAT_MAIL_QUOTA; }, sendEmail: function (m) { state.outbox.push({ at: Date.now(), api: 'email', payload: m }); } };
   var Logger = { log: function () { } };
 
   return {
@@ -483,6 +483,7 @@ var APP = {
   TZ: 'Asia/Bangkok',
   HASH_ITERATIONS: 200,            // จำนวนรอบ SHA-256 (Key stretching)
   SESSION_HOURS_STAFF: 12,         // อายุ Session แอดมิน/โรงโม่/คนขับ
+  SESSION_DAYS_REMEMBER: 30,       // อายุ Session พนักงานที่ติ๊ก "จดจำฉันไว้"
   SESSION_DAYS_MEMBER: 30,         // อายุ Session ลูกค้าสมาชิก
   MAX_UPLOAD_BYTES: 8 * 1024 * 1024,
   LOGIN_MAX_FAILS: 5,              // ล็อกชั่วคราวเมื่อใส่รหัสผิดเกินกำหนด
@@ -595,7 +596,9 @@ SCHEMA['Members'] = {
     'total_orders_count', 'total_spent_amount', 'total_quantity_ordered', 'last_order_at',
     'customer_segment', 'admin_internal_notes', 'points_balance', 'tier', 'line_chat_mode',
     'is_registered_member', 'created_at', 'updated_at', 'customer_code', 'price_tier', 'tax_branch',
-    'account_enabled', 'credit_limit', 'account_balance'],   // เงินฝาก/เครดิตของลูกค้า (ดู MoneyService.gs) — ยอดคงเหลือระบบคำนวณจาก Account_Ledger
+    'account_enabled', 'credit_limit', 'account_balance',
+    'email', 'email_sig'],   // อีเมลที่ยืนยันแล้ว + ลายเซ็น (ดู RecoveryService.gs — แก้ในชีตโดยตรงจะใช้กู้รหัสไม่ได้)
+  // account_*: เงินฝาก/เครดิตของลูกค้า (ดู MoneyService.gs) — ยอดคงเหลือระบบคำนวณจาก Account_Ledger
   num: ['total_orders_count', 'total_spent_amount', 'total_quantity_ordered', 'points_balance', 'price_tier', 'credit_limit', 'account_balance'],
   enums: {
     customer_segment: ['NEW', 'RETURNING', 'VIP'],
@@ -705,7 +708,7 @@ SCHEMA['Drive_Files_Index'] = {
 SCHEMA['Users_Admin'] = {
   pk: 'user_id',
   cols: ['user_id', 'username', 'password_hash', 'salt', 'full_name', 'role', 'quarry_id', 'phone',
-    'line_user_id', 'is_active', 'last_login_at'],
+    'line_user_id', 'is_active', 'last_login_at', 'email', 'email_sig'],
   enums: { role: ['SUPER_ADMIN', 'COORDINATOR', 'QUARRY_STAFF', 'DRIVER'], is_active: BOOL_ }
 };
 
@@ -1601,10 +1604,16 @@ function buildRoutes_() {
     'pickup.arrive': r(PUB, function (p) { return apiPickupEvent_(p, 'ON_TRUCK_CHECKIN'); }),
     'pickup.location': r(PUB, apiPickupLocation_),
     // ---- ยืนยันตัวตน ----
-    'auth.staffLogin': r(PUB, function (p) { return Auth.staffLogin(p.username, p.password); }),
+    'auth.staffLogin': r(PUB, function (p) { return Auth.staffLogin(p.username, p.password, p.remember === true); }),
     'auth.memberLogin': r(PUB, function (p) { return Auth.memberLogin(p.phone, p.password); }),
     'auth.memberRegister': r(PUB, function (p) { return Auth.memberRegister(p); }),
     'auth.lineLogin': r(PUB, function (p) { return Auth.lineLogin(p.id_token); }),
+    'auth.forgot': r(PUB, function (p) { return Recovery.forgot(p); }),
+    'auth.resetPassword': r(PUB, function (p) { return Recovery.reset(p); }),
+    'auth.emailCode': r(PUB, function (p) { return Recovery.emailCode(p); }),
+    'auth.emailLogin': r(PUB, function (p) { return Recovery.emailLogin(p); }),
+    'auth.linkEmail': r(ANY, function (p, s) { return Recovery.linkEmail(p, s); }),
+    'auth.linkEmailConfirm': r(ANY, function (p, s) { return Recovery.linkEmailConfirm(p, s); }),
     'auth.me': r(ANY, apiMe_),
     'auth.logout': r(PUB, function (p, s) { if (s) Auth.destroySession(s.token); return { logged_out: true }; }),
     'auth.changePassword': r(ANY, function (p, s) {
@@ -1639,6 +1648,7 @@ function buildRoutes_() {
       });
     }),
     'admin.setPaymentTerms': r(ADM, apiAdminSetPaymentTerms_),
+    'admin.resetMemberPin': r(ADM, function (p) { return Recovery.adminResetPin(p); }),
     'admin.accountSave': r(SUP, apiAdminAccountSave_),
     'admin.accountDeposit': r(ADM, apiAdminAccountDeposit_),
     'admin.accountLedger': r(ADM, function (p) { return apiAccountInfo_(p.member_id); }),
@@ -1711,7 +1721,7 @@ function apiBootstrap_(p, session) {
     flags: {
       store_delivery: delivery, loyalty_points: Settings.flag('ENABLE_LOYALTY_POINTS'), guest_recall: guestRecallEnabled_(), abbr_tax_invoice: abbrTaxInvoiceAllowed_(),
       pay_on_pickup: Settings.flag('ALLOW_PAY_ON_PICKUP'), by_actual_weight: Money.byActual(),
-      deposit: Money.depositEnabled()
+      deposit: Money.depositEnabled(), email_login: emailLoginEnabled_()
     },
     deposit_percent: Money.depositEnabled() ? Money.depositPercent() : 0,
     default_payment_terms: defaultPaymentTerms_(),
@@ -2428,7 +2438,7 @@ function apiAdminUsers_() {
     return {
       user_id: u.user_id, username: u.username, full_name: u.full_name, role: u.role, quarry_id: u.quarry_id,
       quarry_name: (quarryBy[u.quarry_id] || {}).name || '', phone: u.phone, line_user_id: u.line_user_id,
-      is_active: isTrue_(u.is_active), last_login_at: u.last_login_at
+      is_active: isTrue_(u.is_active), last_login_at: u.last_login_at, email: VerifiedEmail.of(u)
     };
   });
 }
@@ -2450,13 +2460,20 @@ function apiAdminSaveUser_(p, s) {
     rec.password_hash = Auth.hash(String(p.password), rec.salt);
   }
   var revokeId = '';
+  // อีเมลสำหรับกู้รหัสผ่าน: ผู้บริหารกรอกให้ ระบบเซ็นกำกับ (อีเมลที่พิมพ์ลงชีตเองใช้กู้รหัสไม่ได้)
+  var mail = p.email === undefined ? null : normalizeEmail_(p.email);
+  if (mail && !isValidEmail_(mail)) fail_('BAD_INPUT', 'อีเมลไม่ถูกต้อง');
+  if (mail !== null) ensureSchemaCols_(SHEET.USERS);
   withLock_(function () {
+    var owner = mail ? VerifiedEmail.find(SHEET.USERS, mail) : null;
+    if (owner && String(owner.user_id) !== String(p.user_id || '')) fail_('EMAIL_USED', 'อีเมลนี้ใช้กับผู้ใช้อื่นแล้ว');
     if (p.user_id) {
       var u = Db.findOne(SHEET.USERS, 'user_id', p.user_id);
       if (!u) fail_('NOT_FOUND', 'ไม่พบผู้ใช้');
       if (String(u.user_id) === String(s.user_id) && (rec.is_active === 'FALSE' || rec.role !== ROLE.SUPER_ADMIN)) {
         fail_('BAD_INPUT', 'ไม่สามารถปิดการใช้งานหรือลดสิทธิ์บัญชีของตัวเองได้');
       }
+      if (mail !== null) Object.assign(rec, VerifiedEmail.patch(u.user_id, mail));
       Db.update(SHEET.USERS, 'user_id', u.user_id, rec);
       if (p.password || rec.is_active === 'FALSE' || rec.role !== u.role) revokeId = u.user_id;
     } else {
@@ -2465,6 +2482,7 @@ function apiAdminSaveUser_(p, s) {
       if (Db.findOne(SHEET.USERS, 'username', username)) fail_('BAD_INPUT', 'ชื่อผู้ใช้นี้ถูกใช้แล้ว');
       if (!p.password) fail_('BAD_INPUT', 'กรุณากำหนดรหัสผ่านเริ่มต้น');
       rec.user_id = newId_('USR');
+      if (mail) Object.assign(rec, VerifiedEmail.patch(rec.user_id, mail));
       rec.username = username;
       rec.last_login_at = '';
       Db.insert(SHEET.USERS, rec);
@@ -2717,7 +2735,8 @@ function apiDriverUploadPod_(p, s) {
  *  AuthService.gs — ล็อกอิน, Session Token, RBAC และลิงก์คนขับ (driver_pass_key)
  * ============================================================================
  *  - รหัสผ่านเก็บเป็น SHA-256 + Salt (+ Pepper ใน Script Properties, วน 200 รอบ)
- *  - พนักงาน: Username + Password  → Session อายุ 12 ชม.
+ *  - พนักงาน: Username + Password  → Session อายุ 12 ชม. (ติ๊ก "จดจำฉันไว้" = 30 วัน)
+ *  - ชีต Sessions เก็บเฉพาะแฮชของ Token (ผสม Pepper) — คนที่เปิดดูชีตได้เอาไปใช้ล็อกอินแทนไม่ได้
  *  - สมาชิก:  LINE (LIFF ID Token) หรือ เบอร์โทร + รหัสผ่าน/PIN → Session อายุ 30 วัน
  *  - คนขับรถฝั่งลูกค้า: ไม่มีบัญชี ใช้ code + pass_key เฉพาะออเดอร์
  */
@@ -2769,15 +2788,21 @@ var Auth = {
   },
 
   /* ---------------- Session ---------------- */
+  /** แฮชของ Token ที่เก็บลงชีต — ตัว Token จริงอยู่ในเครื่องของผู้ใช้เท่านั้น */
+  tokenHash_: function (token) {
+    return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+      'session:' + token + ':' + Secrets.get('PASSWORD_PEPPER'), Utilities.Charset.UTF_8)
+      .map(function (b) { return ('0' + ((b + 256) % 256).toString(16)).slice(-2); }).join('');
+  },
+
   createSession: function (userId, userType, role, quarryId, hours) {
     var token = newToken_();
-    var exp = new Date(Date.now() + hours * 3600000);
-    var rec = {
-      token: token, user_id: userId, user_type: userType, role: role,
-      quarry_id: quarryId || '', expires_at: fmtDate_(exp), created_at: nowStr_()
-    };
-    Db.insert(SHEET.SESSIONS, rec);
-    return rec;
+    var exp = fmtDate_(new Date(Date.now() + hours * 3600000));
+    Db.insert(SHEET.SESSIONS, {
+      token: this.tokenHash_(token), user_id: userId, user_type: userType, role: role,
+      quarry_id: quarryId || '', expires_at: exp, created_at: nowStr_()
+    });
+    return { token: token, expires_at: exp };
   },
 
   /** คืน Session ที่ยังไม่หมดอายุ หรือ null */
@@ -2785,16 +2810,17 @@ var Auth = {
     token = String(token || '');
     if (!/^[a-f0-9]{64}$/.test(token)) return null;
     var cache = CacheService.getScriptCache();
-    var hit = cache.get('sess:' + token);
+    var key = this.tokenHash_(token);
+    var hit = cache.get('sess:' + key);
     var s = null;
     if (hit) {
       try { s = JSON.parse(hit); } catch (e) { s = null; }
     }
     if (!s) {
-      var row = Db.findOne(SHEET.SESSIONS, 'token', token);
+      var row = Db.findOne(SHEET.SESSIONS, 'token', key);
       if (!row) return null;
       s = {
-        token: row.token, user_id: row.user_id, user_type: row.user_type, role: row.role,
+        user_id: row.user_id, user_type: row.user_type, role: row.role,
         quarry_id: row.quarry_id, expires_at: row.expires_at
       };
       // ตรวจว่าบัญชียังใช้งานได้
@@ -2804,32 +2830,33 @@ var Auth = {
         s.role = u.role;            // ใช้สิทธิ์ล่าสุดจากฐานข้อมูลเสมอ
         s.quarry_id = u.quarry_id;
       }
-      cache.put('sess:' + token, JSON.stringify(s), 300);
+      cache.put('sess:' + key, JSON.stringify(s), 300);
     }
+    s.token = token;
     var exp = parseDate_(s.expires_at);
     if (!exp || exp.getTime() < Date.now()) return null;
     return s;
   },
 
   destroySession: function (token) {
-    token = String(token || '');
-    CacheService.getScriptCache().remove('sess:' + token);
+    var key = this.tokenHash_(String(token || ''));
+    CacheService.getScriptCache().remove('sess:' + key);
     withLock_(function () {
-      Db.deleteWhere(SHEET.SESSIONS, function (r) { return String(r.token) === token; });
+      Db.deleteWhere(SHEET.SESSIONS, function (r) { return String(r.token) === key; });
     });
   },
 
-  revokeUserSessions: function (userId) {
+  /** ออกจากระบบทุกเครื่องของผู้ใช้นี้ (keepToken = ยกเว้นเครื่องที่ใช้อยู่) */
+  revokeUserSessions: function (userId, keepToken) {
     var cache = CacheService.getScriptCache();
-    Db.where(SHEET.SESSIONS, function (r) { return String(r.user_id) === String(userId); })
-      .forEach(function (r) { cache.remove('sess:' + r.token); });
-    withLock_(function () {
-      Db.deleteWhere(SHEET.SESSIONS, function (r) { return String(r.user_id) === String(userId); });
-    });
+    var keep = keepToken ? this.tokenHash_(keepToken) : '';
+    function match(r) { return String(r.user_id) === String(userId) && String(r.token) !== keep; }
+    Db.where(SHEET.SESSIONS, match).forEach(function (r) { cache.remove('sess:' + r.token); });
+    withLock_(function () { Db.deleteWhere(SHEET.SESSIONS, match); });
   },
 
   /* ---------------- พนักงาน (แอดมิน / ผู้บริหาร / โรงโม่ / คนขับของร้าน) ---------------- */
-  staffLogin: function (username, password) {
+  staffLogin: function (username, password, remember) {
     username = str_(username, 60).toLowerCase();
     password = String(password || '');
     if (!username || !password) fail_('BAD_INPUT', 'กรุณากรอกชื่อผู้ใช้และรหัสผ่าน');
@@ -2845,7 +2872,8 @@ var Auth = {
       fail_('FEATURE_DISABLED', 'ยังไม่เปิดให้บริการจัดส่งโดยรถของร้าน');
     }
     this.clearFail('staff:' + username);
-    var sess = this.createSession(user.user_id, 'STAFF', user.role, user.quarry_id, APP.SESSION_HOURS_STAFF);
+    var sess = this.createSession(user.user_id, 'STAFF', user.role, user.quarry_id,
+      remember === true ? APP.SESSION_DAYS_REMEMBER * 24 : APP.SESSION_HOURS_STAFF);
     Db.update(SHEET.USERS, 'user_id', user.user_id, { last_login_at: nowStr_() });
     return { token: sess.token, expires_at: sess.expires_at, user: this.staffView(user) };
   },
@@ -2854,7 +2882,8 @@ var Auth = {
     var quarry = user.quarry_id ? Db.findOne(SHEET.QUARRIES, 'quarry_id', user.quarry_id) : null;
     return {
       user_id: user.user_id, username: user.username, full_name: user.full_name, role: user.role,
-      quarry_id: user.quarry_id || '', quarry_name: quarry ? quarry.name : ''
+      quarry_id: user.quarry_id || '', quarry_name: quarry ? quarry.name : '',
+      email: VerifiedEmail.of(user)
     };
   },
 
@@ -2867,6 +2896,7 @@ var Auth = {
     this.assertStaffPassword(newPassword);
     var salt = this.makeSalt();
     Db.update(SHEET.USERS, 'user_id', user.user_id, { salt: salt, password_hash: this.hash(String(newPassword), salt) });
+    this.revokeUserSessions(user.user_id, session.token);   // เครื่องอื่นที่จดจำไว้ต้องล็อกอินใหม่
     return { changed: true };
   },
 
@@ -2903,22 +2933,22 @@ var Auth = {
     var phone = normalizePhone_(p.phone);
     if (!isValidPhone_(phone)) fail_('BAD_INPUT', 'เบอร์โทรศัพท์ไม่ถูกต้อง');
     var fullName = str_(p.full_name, 120);
-    if (!fullName) fail_('BAD_INPUT', 'กรุณากรอกชื่อ-นามสกุล');
     this.assertMemberPassword(p.password);
     this.checkThrottle('reg:' + phone);
 
     var self = this;
     var member = withLock_(function () {
       var existing = Db.findOne(SHEET.MEMBERS, 'customer_key', phone);
+      // ชื่อ/บริษัทไม่บังคับ — เติมให้เองจากออเดอร์แรก และไม่ทับข้อมูลเดิมด้วยค่าว่าง
       var patch = {
-        full_name: fullName,
-        company_name: str_(p.company_name, 160),
-        tax_id: str_(p.tax_id, 20).replace(/\D/g, ''),
         phone: phone,
         password_hash: self._memberHash(String(p.password)),
         is_registered_member: 'TRUE',
         updated_at: nowStr_()
       };
+      if (fullName) patch.full_name = fullName;
+      if (str_(p.company_name, 160)) patch.company_name = str_(p.company_name, 160);
+      if (str_(p.tax_id, 20)) patch.tax_id = str_(p.tax_id, 20).replace(/\D/g, '');
       if (existing) {
         if (isTrue_(existing.is_registered_member)) {
           fail_('ALREADY_REGISTERED', 'เบอร์นี้สมัครสมาชิกแล้ว กรุณาเข้าสู่ระบบ');
@@ -2934,24 +2964,25 @@ var Auth = {
         }
         return Db.update(SHEET.MEMBERS, 'member_id', existing.member_id, patch);
       }
-      patch.member_id = newId_('MEM');
-      patch.customer_key = phone;
-      patch.line_user_id = '';
-      patch.billing_address = '';
-      patch.default_delivery_address = '';
-      patch.saved_trucks_json = '[]';
-      patch.total_orders_count = 0;
-      patch.total_spent_amount = 0;
-      patch.total_quantity_ordered = 0;
-      patch.customer_segment = 'NEW';
-      patch.points_balance = 0;
-      patch.tier = 'STANDARD';
-      patch.line_chat_mode = 'BOT';
-      patch.created_at = nowStr_();
-      return Db.insert(SHEET.MEMBERS, patch);
+      return Db.insert(SHEET.MEMBERS, Object.assign(self.newMember_(newId_('MEM'), phone), patch));
     });
+    return this.memberSession_(member);
+  },
+
+  memberSession_: function (member) {
     var sess = this.createSession(member.member_id, 'MEMBER', ROLE.MEMBER, '', APP.SESSION_DAYS_MEMBER * 24);
     return { token: sess.token, expires_at: sess.expires_at, member: Crm.memberView(member) };
+  },
+
+  /** ระเบียนสมาชิกใหม่ (ค่าเริ่มต้น) */
+  newMember_: function (id, key) {
+    return {
+      member_id: id, customer_key: key, line_user_id: '', full_name: '', company_name: '', tax_id: '', phone: '', password_hash: '',
+      billing_address: '', default_delivery_address: '', saved_trucks_json: '[]',
+      total_orders_count: 0, total_spent_amount: 0, total_quantity_ordered: 0, last_order_at: '',
+      customer_segment: 'NEW', admin_internal_notes: '', points_balance: 0, tier: 'STANDARD',
+      line_chat_mode: 'BOT', is_registered_member: 'TRUE', created_at: nowStr_(), updated_at: nowStr_()
+    };
   },
 
   memberLogin: function (phone, password) {
@@ -2966,8 +2997,7 @@ var Auth = {
       fail_('LOGIN_FAILED', 'เบอร์โทรหรือรหัสผ่านไม่ถูกต้อง');
     }
     this.clearFail('member:' + phone);
-    var sess = this.createSession(member.member_id, 'MEMBER', ROLE.MEMBER, '', APP.SESSION_DAYS_MEMBER * 24);
-    return { token: sess.token, expires_at: sess.expires_at, member: Crm.memberView(member) };
+    return this.memberSession_(member);
   },
 
   /** ตรวจ LINE ID Token กับ LINE Platform → คืน { sub, name, picture } */
@@ -3006,8 +3036,7 @@ var Auth = {
         line_chat_mode: 'BOT', is_registered_member: 'TRUE', created_at: nowStr_(), updated_at: nowStr_()
       });
     });
-    var sess = this.createSession(member.member_id, 'MEMBER', ROLE.MEMBER, '', APP.SESSION_DAYS_MEMBER * 24);
-    return { token: sess.token, expires_at: sess.expires_at, member: Crm.memberView(member) };
+    return this.memberSession_(member);
   },
 
   changeMemberPassword: function (session, oldPassword, newPassword) {
@@ -3021,6 +3050,7 @@ var Auth = {
     Db.update(SHEET.MEMBERS, 'member_id', member.member_id, {
       password_hash: this._memberHash(String(newPassword)), updated_at: nowStr_()
     });
+    this.revokeUserSessions(member.member_id, session.token);
     return { changed: true };
   },
 
@@ -3084,6 +3114,8 @@ var Crm = {
       account: Account.view(m),   // เงินฝาก/เครดิต (ถ้าแอดมินเปิดให้) — ใช้เลือกวิธีชำระ "ตัดจากเงินฝาก"
       line_linked: !!m.line_user_id,
       has_password: !!m.password_hash,
+      can_use_pin: isValidPhone_(String(m.customer_key)),   // เข้าด้วยเบอร์โทร + PIN ได้
+      email: VerifiedEmail.of(m),
       customer_segment: m.customer_segment || 'NEW',
       total_orders_count: num_(m.total_orders_count),
       points_balance: num_(m.points_balance),
@@ -3223,6 +3255,10 @@ var Crm = {
         line_chat_mode: 'BOT', is_registered_member: 'FALSE', created_at: nowStr_(), updated_at: nowStr_()
       });
     } else {
+      // ออเดอร์นี้เป็นของเจ้าของบัญชีจริงหรือไม่ — จับคู่ได้แค่ทะเบียนรถ/เลขภาษี/เบอร์ที่สมาชิกพิมพ์เอง ยังไม่ถือว่าใช่
+      // (ไม่เช่นนั้นคนที่สมัครแล้วบันทึกทะเบียนรถของคนอื่นไว้ จะได้เห็นคนขับและรับแจ้งเตือนออเดอร์ของคนนั้น)
+      var owned = this.ownsOrder_(member, order, det.matched_by);
+      if (!owned) return this.orderPatch_(order, member, phone, false);
       var mPatch = { saved_trucks_json: this.mergeOrderTrucks(member.saved_trucks_json, order), updated_at: nowStr_() };
       if (!member.line_user_id && order.notify_line_user_id) mPatch.line_user_id = order.notify_line_user_id;
       if (order.tax_buyer_type !== 'PERSON') {
@@ -3230,9 +3266,18 @@ var Crm = {
         if (!member.tax_id && order.tax_id) mPatch.tax_id = order.tax_id;
       }
       if (!member.phone && phone) mPatch.phone = phone;
+      if (!member.full_name && order.customer_name) mPatch.full_name = order.customer_name;
       Db.update(SHEET.MEMBERS, 'member_id', member.member_id, mPatch);
     }
+    return this.orderPatch_(order, member, phone, true);
+  },
 
+  ownsOrder_: function (member, order, matchedBy) {
+    return !isTrue_(member.is_registered_member) || matchedBy.indexOf('MEMBER_LOGIN') >= 0 || matchedBy.indexOf('LINE_USER_ID') >= 0 ||
+      String(member.customer_key) === normalizePhone_(order.phone);
+  },
+
+  orderPatch_: function (order, member, phone, owned) {
     var previous = Db.where(SHEET.ORDERS, function (o) {
       return String(o.member_id) === String(member.member_id) && String(o.order_id) !== String(order.order_id) &&
         !isTrue_(o.is_deleted) && o.order_status !== STATUS.DRAFT && o.order_status !== STATUS.CANCELLED;
@@ -3244,7 +3289,7 @@ var Crm = {
       is_repeat_customer: previous.length > 0 ? 'TRUE' : 'FALSE',
       previous_order_count: previous.length
     };
-    if (!order.notify_line_user_id && member.line_user_id) patch.notify_line_user_id = member.line_user_id;
+    if (owned && !order.notify_line_user_id && member.line_user_id) patch.notify_line_user_id = member.line_user_id;
     return patch;
   },
 
@@ -3360,14 +3405,15 @@ var Crm = {
 
     return {
       member: {
-        member_id: m.member_id, customer_key: m.customer_key, full_name: m.full_name,
+        member_id: m.member_id, customer_key: m.customer_key, full_name: m.full_name || VerifiedEmail.of(m) || m.phone,
         company_name: m.company_name, tax_id: m.tax_id, phone: m.phone,
         billing_address: m.billing_address, default_delivery_address: m.default_delivery_address,
         line_linked: !!m.line_user_id, is_registered_member: isTrue_(m.is_registered_member),
         customer_segment: m.customer_segment || 'NEW', points_balance: num_(m.points_balance),
         tier: m.tier || 'STANDARD', created_at: m.created_at, last_order_at: m.last_order_at,
         admin_internal_notes: m.admin_internal_notes || '',
-        saved_trucks: this.parseTrucks(m.saved_trucks_json)
+        saved_trucks: this.parseTrucks(m.saved_trucks_json),
+        email: VerifiedEmail.of(m), can_use_pin: isTrue_(m.is_registered_member) && isValidPhone_(String(m.customer_key))
       },
       account: Account.view(m),
       ledger: Account.ledger(m.member_id, 100),
@@ -3393,7 +3439,7 @@ var Crm = {
     var self = this;
     var rows = Db.all(SHEET.MEMBERS).filter(function (m) {
       if (!q) return true;
-      var hay = [m.full_name, m.company_name, m.tax_id, m.phone, m.customer_key, m.saved_trucks_json].join(' ').toLowerCase();
+      var hay = [m.full_name, m.company_name, m.tax_id, m.phone, m.email, m.customer_key, m.saved_trucks_json].join(' ').toLowerCase();
       return hay.indexOf(q) >= 0 || (qPhone.length >= 4 && hay.indexOf(qPhone) >= 0);
     });
     rows.sort(function (a, b) {
@@ -3401,7 +3447,7 @@ var Crm = {
     });
     return rows.slice(0, 300).map(function (m) {
       return {
-        member_id: m.member_id, full_name: m.full_name, company_name: m.company_name, phone: m.phone,
+        member_id: m.member_id, full_name: m.full_name || VerifiedEmail.of(m) || m.phone, company_name: m.company_name, phone: m.phone,
         customer_segment: m.customer_segment || 'NEW', badge: self.badge(m, null),
         total_orders_count: num_(m.total_orders_count), total_spent_amount: num_(m.total_spent_amount),
         last_order_at: m.last_order_at, is_registered_member: isTrue_(m.is_registered_member),
@@ -5910,9 +5956,15 @@ var OrderSvc = {
   },
 
   /** รายการออเดอร์ของสมาชิก (ประวัติ + คลังเอกสาร) */
+  /** ประวัติของสมาชิก: เฉพาะออเดอร์ที่สั่งตอนล็อกอิน สั่งด้วยเบอร์ที่ใช้สมัคร หรือผูก LINE เดียวกัน (ไม่รวมที่ CRM จับคู่ด้วยทะเบียนรถ/เลขภาษี) */
   listForMember: function (memberId) {
+    var m = Db.findOne(SHEET.MEMBERS, 'member_id', memberId) || {};
+    var mine = {};
+    Db.where(SHEET.HISTORY, function (h) { return h.trigger_event === 'ON_ORDER_SUBMIT' && String(h.changed_by_id) === String(memberId); })
+      .forEach(function (h) { mine[h.order_id] = true; });
     return this.historyCards(Db.where(SHEET.ORDERS, function (o) {
-      return String(o.member_id) === String(memberId) && !isTrue_(o.is_deleted) && o.order_status !== STATUS.DRAFT;
+      return String(o.member_id) === String(memberId) && !isTrue_(o.is_deleted) && o.order_status !== STATUS.DRAFT &&
+        (mine[o.order_id] || normalizePhone_(o.phone) === String(m.customer_key) || (m.line_user_id && String(o.notify_line_user_id) === String(m.line_user_id)));
     }), 200);
   },
 
@@ -6402,6 +6454,226 @@ var OrderSvc = {
 };
 
 
+/* ===================== gas/RecoveryService.gs ===================== */
+/**
+ * ============================================================================
+ *  RecoveryService.gs — รหัส 6 หลักทางอีเมล: ลืมรหัสผ่าน / เข้าสู่ระบบ / ผูกอีเมล
+ * ============================================================================
+ *  - รหัสอายุ 10 นาที ใส่ผิดได้ 5 ครั้ง ใช้ได้ครั้งเดียว ขอใหม่ได้ทุก 1 นาที ไม่เกิน 5 ครั้งต่อชั่วโมง
+ *  - รหัสอยู่ใน CacheService (เก็บเป็นแฮช) ไม่ลงชีต
+ *  - ลืมรหัสผ่าน: ตอบเหมือนกันทุกกรณี ไม่บอกว่ามีบัญชีนี้หรือไม่
+ *  - อีเมลในชีต (Members / Users_Admin) ต้องมีลายเซ็น email_sig ที่ระบบออกให้ จึงจะใช้กู้รหัสได้
+ *    → คนที่แก้ชีตได้ เปลี่ยนอีเมลเป็นของตัวเองแล้วกดลืมรหัสผ่านเพื่อยึดบัญชีไม่ได้
+ *  - ส่งด้วย MailApp ของบัญชีร้าน (Gmail ทั่วไปราว 100 ฉบับ/วัน) เหลือน้อยจะหยุดส่งรหัส เก็บไว้ให้การแจ้งเตือน
+ */
+var OTP_TTL_SEC = 600, OTP_MAX_TRY = 5, OTP_GAP_SEC = 60, OTP_PER_HOUR = 5, OTP_ALL_PER_HOUR = 60, MAIL_RESERVE = 10;
+
+function normalizeEmail_(v) { return String(v || '').trim().toLowerCase().slice(0, 120); }
+function isValidEmail_(e) { return /^[a-z0-9._%+\-]+@[a-z0-9\-]+(\.[a-z0-9\-]+)*\.[a-z]{2,}$/.test(e); }
+function emailLoginEnabled_() { return isTrue_(Settings.get('ENABLE_EMAIL_LOGIN', 'TRUE')); }
+function pepperHash_(text) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text + ':' + Secrets.get('PASSWORD_PEPPER'), Utilities.Charset.UTF_8)
+    .map(function (b) { return ('0' + ((b + 256) % 256).toString(16)).slice(-2); }).join('');
+}
+
+/** อีเมลที่ระบบยืนยันแล้ว */
+var VerifiedEmail = {
+  sign: function (id, email) { return pepperHash_('email:' + id + ':' + email); },
+  /** อีเมลของแถวนี้ — '' ถ้าไม่มี หรือลายเซ็นไม่ตรง (ถูกแก้ในชีตโดยตรง) */
+  of: function (row) {
+    if (!row) return '';
+    var e = normalizeEmail_(row.email);
+    return e && row.email_sig && Auth.safeEqual(row.email_sig, this.sign(row.user_id || row.member_id, e)) ? e : '';
+  },
+  patch: function (id, email) { return { email: email, email_sig: email ? this.sign(id, email) : '' }; },
+  find: function (sheet, email) {
+    var self = this;
+    if (!email) return null;
+    return Db.where(sheet, function (r) { return normalizeEmail_(r.email) === email && self.of(r) === email; })[0] || null;
+  }
+};
+
+var Otp = {
+  _key: function (purpose, subject) { return pepperHash_('otp:' + purpose + ':' + subject).slice(0, 40); },
+
+  /** ออกรหัสใหม่ — to ว่าง = ไม่ส่งจริง (บัญชีไม่มี/ไม่มีอีเมล) แต่จำกัดจำนวนครั้งเหมือนกันทุกประการ */
+  send: function (purpose, subject, to, data, title) {
+    var cache = CacheService.getScriptCache(), k = this._key(purpose, subject);
+    var code = ('00000' + (parseInt(Utilities.getUuid().slice(0, 8), 16) % 1000000)).slice(-6);
+    withLock_(function () {
+      if (cache.get('otpc:' + k)) fail_('RATE_LIMITED', 'เพิ่งขอรหัสไป กรุณารอ 1 นาทีแล้วลองใหม่');
+      var n = Number(cache.get('otpn:' + k) || 0), g = Number(cache.get('otpg') || 0);
+      if (n >= OTP_PER_HOUR || g >= OTP_ALL_PER_HOUR) fail_('RATE_LIMITED', 'ขอรหัสบ่อยเกินไป กรุณาลองใหม่ในอีก 1 ชั่วโมง');
+      cache.put('otpc:' + k, '1', OTP_GAP_SEC);
+      cache.put('otpn:' + k, String(n + 1), 3600);
+      if (to) cache.put('otpg', String(g + 1), 3600);
+      cache.put('otp:' + k, JSON.stringify({ h: pepperHash_('code:' + k + ':' + code), n: 0, exp: Date.now() + OTP_TTL_SEC * 1000, data: to ? (data || {}) : null }), OTP_TTL_SEC);
+    });
+    if (!to) return;
+    try {
+      if (MailApp.getRemainingDailyQuota() <= MAIL_RESERVE) throw new Error('โควตาอีเมลวันนี้ใกล้หมด');
+      MailApp.sendEmail({
+        to: to, name: 'W PAT', subject: 'รหัส ' + code + ' — ' + title,
+        body: title + '\n\nรหัสของคุณคือ ' + code + '\nใช้ได้ 10 นาที ห้ามบอกรหัสนี้กับใคร รวมถึงพนักงานของร้าน\n\nถ้าคุณไม่ได้ขอรหัสนี้ ไม่ต้องทำอะไร',
+        htmlBody: '<div style="font-family:sans-serif;max-width:420px;margin:auto;padding:24px;color:#0B234A"><div style="font-size:16px">' + escHtml_(title) +
+          '</div><div style="font-size:36px;font-weight:700;letter-spacing:8px;margin:16px 0">' + code +
+          '</div><div style="color:#475569;font-size:14px">ใช้ได้ 10 นาที ห้ามบอกรหัสนี้กับใคร รวมถึงพนักงานของร้าน<br>ถ้าคุณไม่ได้ขอรหัสนี้ ไม่ต้องทำอะไร</div></div>'
+      });
+    } catch (e) {
+      console.error('ส่งอีเมลรหัสไม่สำเร็จ: ' + e);
+      cache.remove('otp:' + k);
+      cache.remove('otpc:' + k);
+      fail_('MAIL_FAILED', 'ส่งอีเมลไม่สำเร็จ กรุณาลองใหม่ภายหลัง หรือติดต่อแอดมิน');
+    }
+  },
+
+  /** ตรวจรหัส (ใช้แล้วทิ้ง) — คืน data ที่ผูกไว้ตอนออกรหัส */
+  verify: function (purpose, subject, code) {
+    var cache = CacheService.getScriptCache(), k = this._key(purpose, subject);
+    code = String(code || '').replace(/\D/g, '');
+    return withLock_(function () {
+      var rec = null;
+      try { rec = JSON.parse(cache.get('otp:' + k) || 'null'); } catch (e) { rec = null; }
+      var left = rec ? Math.floor((rec.exp - Date.now()) / 1000) : 0;
+      if (!rec || left <= 0 || rec.n >= OTP_MAX_TRY) fail_('OTP_EXPIRED', 'รหัสหมดอายุหรือใส่ผิดหลายครั้ง กรุณาขอรหัสใหม่');
+      var ok = Auth.safeEqual(pepperHash_('code:' + k + ':' + code), rec.h) && !!rec.data;
+      if (!ok) {
+        rec.n++;
+        cache.put('otp:' + k, JSON.stringify(rec), Math.max(left, 1));
+        fail_('OTP_WRONG', 'รหัสไม่ถูกต้อง');
+      }
+      cache.remove('otp:' + k);
+      return rec.data;
+    });
+  }
+};
+
+var Recovery = {
+  _ownerHook: null,
+
+  /** อีเมลเจ้าของชีตฐานข้อมูล — ช่องทางสำรองของผู้บริหารที่ยังไม่ได้ตั้งอีเมล (แก้ในชีตไม่ได้) */
+  ownerEmail_: function () {
+    if (this._ownerHook) return this._ownerHook();
+    try { return normalizeEmail_(DriveApp.getFileById(Db.ss().getId()).getOwner().getEmail()); } catch (e) { return ''; }
+  },
+
+  /* ---------------- ลืมรหัสผ่าน ---------------- */
+  staffOf_: function (id) {
+    var u = Db.findOne(SHEET.USERS, 'username', id) || VerifiedEmail.find(SHEET.USERS, id);
+    return u && isTrue_(u.is_active) ? u : null;
+  },
+  memberOf_: function (id) {
+    var m = id.indexOf('@') >= 0 ? VerifiedEmail.find(SHEET.MEMBERS, id) : Db.findOne(SHEET.MEMBERS, 'customer_key', normalizePhone_(id));
+    return m && isTrue_(m.is_registered_member) ? m : null;
+  },
+  subject_: function (staff, raw) {
+    var id = str_(raw, 120).toLowerCase();
+    if (!id) fail_('BAD_INPUT', staff ? 'กรุณากรอกชื่อผู้ใช้หรืออีเมล' : 'กรุณากรอกเบอร์โทรหรืออีเมล');
+    return staff || id.indexOf('@') >= 0 ? id : normalizePhone_(id);
+  },
+
+  forgot: function (p) {
+    var staff = p.realm === 'staff', id = this.subject_(staff, p.id), to = '', data = null;
+    if (staff) {
+      var u = this.staffOf_(id);
+      if (u) { to = VerifiedEmail.of(u) || (u.role === ROLE.SUPER_ADMIN ? this.ownerEmail_() : ''); data = { id: u.user_id }; }
+    } else {
+      var m = this.memberOf_(id);
+      if (m) { to = VerifiedEmail.of(m); data = { id: m.member_id }; }
+    }
+    Otp.send(staff ? 'RESET_STAFF' : 'RESET_MEMBER', id, to, data, 'ตั้งรหัสผ่านใหม่ W PAT');
+    return { sent: true };
+  },
+
+  reset: function (p) {
+    var staff = p.realm === 'staff', id = this.subject_(staff, p.id);
+    if (staff) Auth.assertStaffPassword(p.new_password); else Auth.assertMemberPassword(p.new_password);
+    var data = Otp.verify(staff ? 'RESET_STAFF' : 'RESET_MEMBER', id, p.code);
+    Auth.revokeUserSessions(data.id);
+    if (!staff) {
+      var m = Db.update(SHEET.MEMBERS, 'member_id', data.id, { password_hash: Auth._memberHash(String(p.new_password)), updated_at: nowStr_() });
+      Auth.clearFail('member:' + m.customer_key);
+      return Auth.memberSession_(m);
+    }
+    var salt = Auth.makeSalt();
+    var u = Db.update(SHEET.USERS, 'user_id', data.id, { salt: salt, password_hash: Auth.hash(String(p.new_password), salt) });
+    Auth.clearFail('staff:' + u.username);
+    var to = VerifiedEmail.of(u) || (u.role === ROLE.SUPER_ADMIN ? this.ownerEmail_() : '');
+    try {
+      if (to) MailApp.sendEmail({ to: to, name: 'W PAT', subject: 'รหัสผ่าน W PAT ถูกเปลี่ยนแล้ว', body: 'บัญชี ' + u.username + ' ตั้งรหัสผ่านใหม่เมื่อ ' + thaiDate_(nowStr_(), true) + '\nถ้าไม่ใช่คุณ กรุณาติดต่อผู้บริหารทันที' });
+    } catch (e) { console.warn('แจ้งเปลี่ยนรหัสผ่านไม่สำเร็จ: ' + e); }
+    return Auth.staffLogin(u.username, p.new_password, p.remember === true);
+  },
+
+  /* ---------------- ลูกค้า: เข้าสู่ระบบ/สมัครด้วยอีเมล (ไม่ต้องตั้งรหัสผ่าน) ---------------- */
+  emailCode: function (p) {
+    if (!emailLoginEnabled_()) fail_('FEATURE_DISABLED', 'ร้านยังไม่เปิดให้เข้าสู่ระบบด้วยอีเมล');
+    var email = normalizeEmail_(p.email);
+    if (!isValidEmail_(email)) fail_('BAD_INPUT', 'อีเมลไม่ถูกต้อง');
+    Otp.send('LOGIN', email, email, {}, 'เข้าสู่ระบบ W PAT');
+    return { sent: true };
+  },
+
+  emailLogin: function (p) {
+    if (!emailLoginEnabled_()) fail_('FEATURE_DISABLED', 'ร้านยังไม่เปิดให้เข้าสู่ระบบด้วยอีเมล');
+    var email = normalizeEmail_(p.email);
+    Otp.verify('LOGIN', email, p.code);
+    ensureSchemaCols_(SHEET.MEMBERS);
+    var isNew = false;
+    var member = withLock_(function () {
+      var m = VerifiedEmail.find(SHEET.MEMBERS, email);
+      if (m) return m;
+      isNew = true;
+      var id = newId_('MEM');
+      return Db.insert(SHEET.MEMBERS, Object.assign(Auth.newMember_(id, 'EMAIL:' + email), VerifiedEmail.patch(id, email)));
+    });
+    var out = Auth.memberSession_(member);
+    out.is_new = isNew;
+    return out;
+  },
+
+  /* ---------------- ผูก/เปลี่ยนอีเมลของบัญชีที่ล็อกอินอยู่ ---------------- */
+  linkEmail: function (p, s) {
+    var email = normalizeEmail_(p.email), staff = s.user_type === 'STAFF';
+    if (!isValidEmail_(email)) fail_('BAD_INPUT', 'อีเมลไม่ถูกต้อง');
+    if (staff) {
+      // อีเมลนี้ตั้งรหัสผ่านใหม่ได้ → พนักงานต้องยืนยันรหัสผ่านก่อน
+      var u = Db.findOne(SHEET.USERS, 'user_id', s.user_id);
+      Auth.checkThrottle('link:' + s.user_id);
+      if (!u || !Auth.safeEqual(Auth.hash(String(p.password || ''), String(u.salt)), String(u.password_hash))) {
+        Auth.recordFail('link:' + s.user_id);
+        fail_('LOGIN_FAILED', 'รหัสผ่านไม่ถูกต้อง');
+      }
+    }
+    Otp.send('LINK', s.user_type + ':' + s.user_id, email, { email: email }, 'ยืนยันอีเมลของคุณ W PAT');
+    return { sent: true };
+  },
+
+  linkEmailConfirm: function (p, s) {
+    var staff = s.user_type === 'STAFF', sheet = staff ? SHEET.USERS : SHEET.MEMBERS, pk = staff ? 'user_id' : 'member_id';
+    var email = Otp.verify('LINK', s.user_type + ':' + s.user_id, p.code).email;
+    ensureSchemaCols_(sheet);
+    return withLock_(function () {
+      var other = VerifiedEmail.find(sheet, email);
+      if (other && String(other[pk]) !== String(s.user_id)) fail_('EMAIL_USED', 'อีเมลนี้ผูกกับบัญชีอื่นแล้ว');
+      var row = Db.update(sheet, pk, s.user_id, VerifiedEmail.patch(s.user_id, email));
+      return staff ? { user: Auth.staffView(row) } : { member: Crm.memberView(row) };
+    });
+  },
+
+  /** แอดมินตั้ง PIN ชั่วคราวให้ลูกค้าที่ลืม PIN และไม่ได้ผูกอีเมล (แอดมินต้องยืนยันตัวลูกค้าเอง) */
+  adminResetPin: function (p) {
+    var m = Db.findOne(SHEET.MEMBERS, 'member_id', p.member_id);
+    if (!m || !isTrue_(m.is_registered_member) || !isValidPhone_(String(m.customer_key))) fail_('BAD_INPUT', 'ลูกค้ารายนี้ไม่ได้เข้าสู่ระบบด้วยเบอร์โทร');
+    var pin = ('00000' + (parseInt(Utilities.getUuid().slice(0, 8), 16) % 1000000)).slice(-6);
+    Db.update(SHEET.MEMBERS, 'member_id', m.member_id, { password_hash: Auth._memberHash(pin), updated_at: nowStr_() });
+    Auth.revokeUserSessions(m.member_id);
+    Auth.clearFail('member:' + m.customer_key);
+    return { pin: pin };
+  }
+};
+
+
 /* ===================== gas/Setup.gs ===================== */
 /**
  * ============================================================================
@@ -6585,6 +6857,7 @@ function seedSettings_() {
     ['ISSUE_INVOICE_ON_CONFIRM', 'TRUE', 'ORDER', 'TRUE = ออก PDF ใบแจ้งหนี้/วางบิล เมื่อแอดมินยืนยันออเดอร์'],
     ['ALLOW_ABBREVIATED_TAX_INVOICE', 'TRUE', 'ORDER', 'TRUE = ลูกค้าเลือกใบกำกับภาษีอย่างย่อได้ (ไม่ต้องกรอกชื่อ-ที่อยู่ผู้ซื้อ) | FALSE = ทุกออเดอร์ต้องเป็นใบกำกับภาษีเต็มรูป — ใบกำกับภาษีอย่างย่อออกได้เฉพาะกิจการค้าปลีก (มาตรา 86/6) ควรให้ผู้ทำบัญชียืนยัน'],
     ['ENABLE_DRIVER_LOCATION', 'TRUE', 'ORDER', 'TRUE = บัตรคิวคนขับมีปุ่มขออนุญาตแชร์ตำแหน่งรถระหว่างเดินทางมาโรงโม่ (คนขับเลือกไม่แชร์ได้ และหยุดแชร์ได้ทุกเมื่อ) แอดมินและโรงโม่เห็นระยะทางของรถที่กำลังมา | FALSE = ไม่ขอตำแหน่ง'],
+    ['ENABLE_EMAIL_LOGIN', 'TRUE', 'ORDER', 'TRUE = ลูกค้าสมัคร/เข้าสู่ระบบด้วยอีเมล (รับรหัส 6 หลัก ไม่ต้องตั้งรหัสผ่าน)'],
     ['ENABLE_GUEST_RECALL', 'TRUE', 'ORDER', 'TRUE = ลูกค้าที่ไม่ได้เป็นสมาชิกดึงข้อมูลและประวัติเดิมได้ด้วย เบอร์โทร + ทะเบียนรถที่เคยใช้ (หรือรหัสออเดอร์เดิม) | FALSE = ต้องสมัครสมาชิกเท่านั้น'],
     ['ALLOW_PAY_ON_PICKUP', 'TRUE', 'PAYMENT', 'TRUE = ลูกค้าเลือก "จ่ายที่โรงโม่เมื่อรับหิน" ได้ (ปล่อยคิวหลังแอดมินยืนยัน เก็บเงินหลังชั่งหนัก) | FALSE = ต้องโอนก่อนเข้ารับหินเท่านั้น (แอดมินยังเปลี่ยนให้รายออเดอร์ได้)'],
     ['SLIP_AUTO_READ', 'TRUE', 'PAYMENT', 'TRUE = อ่านยอดเงินและวันเวลาจากรูปสลิปอัตโนมัติ (OCR ของ Google Drive ในบัญชีร้าน) เพื่อช่วยกรอก — ไม่ใช่การยืนยันกับธนาคาร แอดมินยังต้องตรวจยอดเข้าบัญชี'],
@@ -6775,9 +7048,15 @@ function resetStaffPassword(username, newPassword) {
   Logger.log('ตั้งรหัสผ่านใหม่ให้ ' + username + ' เรียบร้อย');
 }
 
-/** ตัวอย่างการเรียก: แก้ค่าด้านล่างแล้วกด Run */
-function resetAdminPasswordExample() {
-  resetStaffPassword('admin', 'เปลี่ยนรหัสผ่านตรงนี้');
+/**
+ * ลืมรหัสผ่านแอดมิน: เลือกฟังก์ชันนี้ในหน้า Editor แล้วกด Run (ไม่ต้องแก้โค้ด)
+ * ระบบสุ่มรหัสใหม่ให้ แสดงใน "บันทึกการดำเนินการ" และออกจากระบบทุกเครื่องของบัญชี admin
+ */
+function resetAdminPassword() {
+  var pw = newToken_().slice(0, 12);
+  resetStaffPassword('admin', pw);
+  Auth.clearFail('staff:admin');
+  Logger.log('ชื่อผู้ใช้: admin   รหัสผ่านใหม่: ' + pw + '   (ล็อกอินแล้วเปลี่ยนเป็นรหัสของคุณเองทันที)');
 }
 
 /** ตรวจสุขภาพระบบ: ชีต, ค่าตั้งต้นสำคัญ, ค่าลับ, Triggers */
@@ -8740,7 +9019,7 @@ Urls.driveImage = function (id) {
   return c && c.indexOf('data:image/') === 0 ? c : '';
 };
 
-var DEMO_SCHEMA_VERSION = '8';   // เพิ่มเลขเมื่อ SCHEMA หรือ seedSettings_ มีรายการใหม่
+var DEMO_SCHEMA_VERSION = '9';   // เพิ่มเลขเมื่อ SCHEMA หรือ seedSettings_ มีรายการใหม่
 function resetCaches_() { Db._ss = null; Db.reset(); Secrets._cache = null; Api._routes = null; }
 
 root.WPAT_DEMO = {
@@ -8797,8 +9076,9 @@ root.WPAT_DEMO = {
   file: function (id) { return { meta: __S._demo.fileMeta(id), content: __S._demo.fileContent(id) }; },
   sheet: function (name) { resetCaches_(); return Db.all(name); },
   bahtText: bahtText_,
-  slip: SlipReader
+  slip: SlipReader, verifiedEmail: function (row) { return VerifiedEmail.of(row); }
 };
+Recovery._ownerHook = function () { return 'owner@example.com'; };
 /* โหมดเดโมไม่มี Google Drive จริง: ตัวอ่านตัวอักษรคืนข้อความที่ชุดทดสอบ/หน้าเดโมกำหนดไว้ (ไม่กำหนด = อ่านไม่ได้) */
 SlipReader._ocrHook = function () { return root.__WPAT_SLIP_TEXT || ''; };
 })(typeof window !== 'undefined' ? window : globalThis);

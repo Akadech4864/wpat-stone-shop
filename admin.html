@@ -1018,8 +1018,10 @@
       (m.is_registered_member ? ' <span class="wp-badge wp-badge-navy">สมาชิก</span>' : ' <span class="wp-badge wp-badge-slate">Guest</span>') +
       (m.line_linked ? ' <span class="wp-badge wp-badge-green">LINE</span>' : '') + '</div>' +
       '<dl class="wp-kv mt-3 text-sm"><dt>เบอร์โทร</dt><dd><a class="underline num" href="tel:' + esc(m.phone) + '">' + esc(m.phone || '-') + '</a></dd>' +
+      (m.email ? '<dt>อีเมล</dt><dd style="overflow-wrap:anywhere">' + esc(m.email) + '</dd>' : '') +
       (m.tax_id ? '<dt>เลขผู้เสียภาษี</dt><dd class="num">' + esc(m.tax_id) + '</dd>' : '') + (m.billing_address ? '<dt>ที่อยู่</dt><dd>' + esc(m.billing_address) + '</dd>' : '') +
-      '<dt>ลูกค้าตั้งแต่</dt><dd>' + esc(U.thaiDate(m.created_at)) + '</dd><dt>สั่งล่าสุด</dt><dd>' + esc(m.last_order_at ? U.thaiDate(m.last_order_at) : '-') + '</dd></dl></div>' +
+      '<dt>ลูกค้าตั้งแต่</dt><dd>' + esc(U.thaiDate(m.created_at)) + '</dd><dt>สั่งล่าสุด</dt><dd>' + esc(m.last_order_at ? U.thaiDate(m.last_order_at) : '-') + '</dd></dl>' +
+      (m.can_use_pin ? '<button class="wp-btn wp-btn-outline wp-btn-sm mt-3" type="button" data-pin>ตั้ง PIN ชั่วคราว</button>' : '') + '</div>' +
       '<div class="grid grid-cols-2 gap-3"><div class="kpi"><div class="v">' + s.total_orders_count + '</div><div class="l">ออเดอร์ที่ปิดงานแล้ว</div></div>' +
       '<div class="kpi"><div class="v">' + U.money(s.total_spent_amount) + '</div><div class="l">ยอดซื้อสะสม (บาท)</div></div>' +
       '<div class="kpi"><div class="v">' + U.qty(s.total_quantity_ordered) + '</div><div class="l">ปริมาณสะสม</div></div>' +
@@ -1049,6 +1051,16 @@
           }).join('') + '</div>' : '') + '</div>';
       }).join('') : U.empty('📭', 'ยังไม่มีออเดอร์')) + '</div></div>';
     bindAccount(dr, d);
+    U.qsa('[data-pin]', dr.body).forEach(function (b) {
+      b.addEventListener('click', function () {
+        U.confirm({ title: 'ตั้ง PIN ชั่วคราว', message: 'ยืนยันแล้วว่าเป็นเจ้าของเบอร์ ' + m.phone + '?\nPIN เดิมจะใช้ไม่ได้ และลูกค้าจะหลุดจากระบบทุกเครื่อง', okText: 'ตั้ง PIN' }).then(function (yes) {
+          if (!yes) return;
+          U.busy(b, api('admin.resetMemberPin', { member_id: m.member_id })).then(function (r) {
+            U.modal({ title: 'PIN ชั่วคราว', html: '<p style="margin:0 0 .5rem">แจ้งลูกค้าแล้วให้เปลี่ยนเองที่หน้า “ฉัน”</p><div class="num" style="font-size:2rem;font-weight:700;letter-spacing:.3em;text-align:center">' + esc(r.pin) + '</div>' });
+          }).catch(fail);
+        });
+      });
+    });
     dr.body.querySelector('#c-form [data-save]').addEventListener('click', function () {
       var v = vals(dr.body.querySelector('#c-form'));
       U.busy(this, api('admin.saveCustomer', { member_id: m.member_id, price_tier: v.price_tier, admin_internal_notes: v.admin_internal_notes }).then(function (nd) {
@@ -1338,6 +1350,7 @@
         field('ชื่อผู้ใช้ (Username)', inp('username', u.username, isNew ? 'autocapitalize="none" placeholder="a-z 0-9 _ . -"' : 'disabled')) + field('ชื่อ-นามสกุล <span class="req">*</span>', inp('full_name', u.full_name)) +
         field('บทบาท', sel('role', roles, u.role)) + field('โรงโม่ (เฉพาะฝ่ายโรงโม่)', sel('quarry_id', [['', '—']].concat(master.quarries.map(function (q) { return [q.quarry_id, q.name]; })), u.quarry_id)) +
         field('เบอร์โทร', inp('phone', u.phone, 'inputmode="tel"')) + field('LINE User ID', inp('line_user_id', u.line_user_id, 'placeholder="U..."')) +
+        field('อีเมล (ใช้ตอนลืมรหัสผ่าน)', inp('email', u.email, 'type="email" autocapitalize="none" autocomplete="off"')) +
         field(isNew ? 'รหัสผ่านเริ่มต้น <span class="req">*</span>' : 'ตั้งรหัสผ่านใหม่ (เว้นว่าง = ไม่เปลี่ยน)', inp('password', '', 'type="password" autocomplete="new-password"'), 'อย่างน้อย 8 ตัวอักษร', 'sm:col-span-2') +
         '<label class="flex items-center gap-2 sm:col-span-2 mb-2"><input type="checkbox" name="is_active" ' + (u.is_active ? 'checked' : '') + ' style="width:20px;height:20px"> เปิดใช้งานบัญชีนี้</label></div>',
       footer: '<button class="wp-btn wp-btn-gold" type="button" data-save>บันทึก</button>'
@@ -1367,7 +1380,7 @@
     var order = Object.keys(CAT_LABEL).filter(function (k) { return groups[k]; }).concat(Object.keys(groups).filter(function (k) { return !CAT_LABEL[k]; }));
     document.getElementById('s-body').innerHTML =
       '<div class="grid sm:grid-cols-2 gap-3 mb-4"><div class="wp-alert ' + (d.line_configured ? 'wp-alert-ok' : 'wp-alert-warn') + '">LINE Messaging API: <b>' + (d.line_configured ? 'เชื่อมต่อแล้ว' : 'ยังไม่ได้ตั้ง Channel Access Token') + '</b><div class="text-xs">ค่าลับเก็บใน Script Properties ของ Apps Script (ไม่แสดงบนหน้าเว็บ)</div></div>' +
-      '<div class="wp-card wp-card-pad flex items-center gap-3"><div class="flex-1"><b>บัญชีของฉัน</b><div class="wp-muted text-sm">' + esc(me.username) + ' • ' + esc(WPAuth.ROLE_LABEL[me.role]) + '</div></div><button class="wp-btn wp-btn-outline wp-btn-sm" type="button" id="chg-pass">เปลี่ยนรหัสผ่าน</button></div></div>' +
+      '<div class="wp-card wp-card-pad flex flex-wrap items-center gap-3"><div class="flex-1"><b>บัญชีของฉัน</b><div class="wp-muted text-sm">' + esc(me.username) + ' • ' + esc(WPAuth.ROLE_LABEL[me.role]) + '</div></div><div class="wp-muted text-sm" style="overflow-wrap:anywhere">' + esc(me.email || 'ยังไม่ได้ตั้งอีเมลกู้รหัสผ่าน') + '</div><div class="flex flex-wrap gap-2 justify-end"><button class="wp-btn wp-btn-outline wp-btn-sm" type="button" id="set-mail">' + (me.email ? 'เปลี่ยนอีเมล' : 'เพิ่มอีเมล') + '</button><button class="wp-btn wp-btn-outline wp-btn-sm" type="button" id="chg-pass">เปลี่ยนรหัสผ่าน</button></div></div></div>' +
       '<section class="wp-card wp-card-pad mb-4" id="s-line">' + skeleton(2) + '</section>' +
       order.map(function (cat) {
         return '<section class="wp-card wp-card-pad mb-4"><div class="wp-card-title mb-3">' + esc(CAT_LABEL[cat] || cat) + '</div><div class="divide-y">' + groups[cat].map(function (s) {
@@ -1383,6 +1396,9 @@
         }).join('') + '</div></section>';
       }).join('');
     document.getElementById('chg-pass').addEventListener('click', changePassword);
+    document.getElementById('set-mail').addEventListener('click', function () {
+      WPAuth.linkEmailModal({ needPassword: true, current: me.email, onDone: function (r) { me = r.user; if (S.view === 'settings') renderSettings(d); } });
+    });
     loadLineCard(false);
     U.qsa('[data-flag]', viewEl).forEach(function (b) {
       b.addEventListener('click', function () {

@@ -70,6 +70,7 @@
     chevron: '<path d="M9 5l7 7-7 7"/>',
     back: '<path d="M15 5l-7 7 7 7"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    eyeOff: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.600 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/>',
     eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.600 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
@@ -249,6 +250,39 @@
       }).observe(document.body, { childList: true, subtree: true });
     };
     if (document.body) startObs(); else document.addEventListener('DOMContentLoaded', startObs);
+  }
+
+  /* ---------------- ปุ่มแสดง/ซ่อนรหัสผ่าน — ใส่ให้ทุกช่องรหัสผ่านของทุกหน้าโดยอัตโนมัติ ----------------
+     ปุ่มวางต่อท้ายช่อง (ไม่ย้ายช่องกรอก โฟกัสจึงไม่หลุด) และกลับเป็นซ่อนทุกครั้งที่ส่งฟอร์ม */
+  function passToggles(scope) {
+    Array.prototype.slice.call((scope || document).querySelectorAll('input[type="password"]')).forEach(function (inp) {
+      if (inp.hasAttribute('data-pass')) return;
+      inp.setAttribute('data-pass', '');
+      inp.classList.add('wp-pass');
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'wp-pass-btn';
+      function paint(show) {
+        inp.type = show ? 'text' : 'password';
+        b.innerHTML = icon(show ? 'eyeOff' : 'eye');
+        b.setAttribute('aria-label', show ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน');
+        b.title = show ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน';
+        b.setAttribute('aria-pressed', show ? 'true' : 'false');
+      }
+      paint(false);
+      b.addEventListener('click', function () { paint(inp.type === 'password'); inp.focus(); });
+      if (inp.form) inp.form.addEventListener('submit', function () { paint(false); }, true);
+      inp.autocapitalize = 'none';
+      inp.spellcheck = false;
+      inp.parentNode.insertBefore(b, inp.nextSibling);
+    });
+  }
+  if (window.MutationObserver) {
+    var startPass = function () {
+      passToggles();
+      new MutationObserver(function () { passToggles(); }).observe(document.body, { childList: true, subtree: true });
+    };
+    if (document.body) startPass(); else document.addEventListener('DOMContentLoaded', startPass);
   }
 
   /* ---------------- Modal ---------------- */
