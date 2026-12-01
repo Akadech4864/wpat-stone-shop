@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#0B234A">
+<meta name="theme-color" content="#FFFFFF">
 <title>ติดตามคำสั่งซื้อ | W PAT CO.,LTD.</title>
 <link rel="icon" href="assets/logo-wpat-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -108,17 +108,20 @@
     if (o.payment.can_upload_slip && (st === 'CONFIRMED' || st === 'SLIP_UPLOADED')) {
       var b = o.payment.bank || {};
       var waiting = st === 'SLIP_UPLOADED';
-      var owed = o.money && o.money.outstanding > 0 ? o.money.outstanding : o.total_amount;
+      var dep = !!(o.money && o.money.deposit_due > 0);   // แบบมัดจำ: โอนเฉพาะมัดจำ ส่วนที่เหลือจ่ายที่โรงโม่
+      var owed = dep ? o.money.deposit_due : (o.money && o.money.outstanding > 0 ? o.money.outstanding : o.total_amount);
       var rejected = o.payment.last_slip_status === 'REJECTED' && !waiting;
       return '<section id="slip" class="wp-card overflow-hidden" style="border-color:#EAB338">' +
-        '<div class="px-4 py-3" style="background:#FDF6E3;border-bottom:1px solid #F3D98B"><div class="wp-card-title">' + U.icon('money') + (waiting ? 'แนบสลิปแล้ว — รอแอดมินตรวจสอบ' : 'ชำระเงินและแนบสลิป') + '</div></div>' +
+        '<div class="px-4 py-3" style="background:#FDF6E3;border-bottom:1px solid #F3D98B"><div class="wp-card-title">' + U.icon('money') + (waiting ? 'แนบสลิปแล้ว — รอแอดมินตรวจสอบ' : dep ? 'โอนมัดจำและแนบสลิป' : 'ชำระเงินและแนบสลิป') + '</div></div>' +
         '<div class="wp-card-pad">' +
         (rejected ? '<div class="wp-alert wp-alert-danger mb-3"><b>สลิปก่อนหน้าไม่ผ่านการตรวจสอบ</b><div>' + esc(o.payment.reject_reason || 'กรุณาแนบสลิปใหม่') + '</div></div>' : '') +
-        (waiting ? '<div class="wp-alert wp-alert-ok mb-3">ได้รับสลิปของคุณแล้ว เมื่อแอดมินยืนยันรับเงิน ระบบจะออกใบเสร็จและใบสั่งของให้ทันที</div>' : '') +
+        (waiting ? '<div class="wp-alert wp-alert-ok mb-3">ได้รับสลิปของคุณแล้ว เมื่อแอดมินยืนยันรับเงิน ระบบจะออก' + (dep ? 'ใบสั่งของ' : 'ใบเสร็จและใบสั่งของ') + 'ให้ทันที</div>' : '') +
         '<div class="grid sm:grid-cols-2 gap-4">' +
-        '<div><div class="wp-muted text-sm">ยอดที่ต้องชำระ</div><div class="font-display font-semibold text-navy num" style="font-size:2rem;line-height:1.1">' + U.money(owed) + ' <span class="text-base font-normal">บาท</span></div>' +
-        (o.money && o.money.paid > 0 ? '<div class="text-sm text-green-700">ชำระแล้ว ' + U.money(o.money.paid) + ' บาท (จากยอด ' + U.money(o.total_amount) + ' บาท)</div>' : '') +
-        (o.money && o.money.by_actual ? '<div class="wp-muted text-xs mt-1">ยอดตามจำนวนที่สั่ง — ถ้าน้ำหนักที่ชั่งได้จริงต่างจากนี้ ระบบจะคิดส่วนต่างให้หลังรับหิน</div>' : '') +
+        '<div><div class="wp-muted text-sm">' + (dep ? 'มัดจำที่ต้องโอน' : 'ยอดที่ต้องชำระ') + '</div><div class="font-display font-semibold text-navy num" style="font-size:2rem;line-height:1.1">' + U.money(owed) + ' <span class="text-base font-normal">บาท</span></div>' +
+        (o.money && o.money.paid > 0 ? '<div class="text-sm text-green-700">ชำระแล้ว ' + U.money(o.money.paid) + ' บาท (จากยอด ' + U.money(dep ? o.money.deposit : o.total_amount) + ' บาท)</div>' : '') +
+        (dep ? '<div class="text-sm mt-1">ที่เหลือประมาณ <b class="num">' + U.money(Math.max(o.money.outstanding - owed, 0)) + '</b> บาท จ่ายที่โรงโม่หลังชั่งน้ำหนัก</div>' +
+          '<div class="wp-muted text-xs mt-1">ยอดจริงคิดตามน้ำหนักที่ชั่งได้ (ยอดรวมโดยประมาณ ' + U.money(o.total_amount) + ' บาท)</div>' : '') +
+        (!dep && o.money && o.money.by_actual ? '<div class="wp-muted text-xs mt-1">ยอดตามจำนวนที่สั่ง — ถ้าน้ำหนักที่ชั่งได้จริงต่างจากนี้ ระบบจะคิดส่วนต่างให้หลังรับหิน</div>' : '') +
         '<dl class="wp-kv mt-3">' +
         (b.bank_name ? '<dt>ธนาคาร</dt><dd>' + esc(b.bank_name) + '</dd>' : '') +
         (b.account_no ? '<dt>เลขที่บัญชี</dt><dd><span class="num text-lg">' + esc(b.account_no) + '</span> <button class="wp-btn wp-btn-ghost wp-btn-sm" data-copy="' + esc(b.account_no) + '" type="button">' + U.icon('copy') + 'คัดลอก</button></dd>' : '') +
@@ -139,12 +142,11 @@
     var tripsLeft = multi ? o.trips.length - o.trips_done : 0;
     // ออเดอร์หลายเที่ยว: ระหว่างทยอยรับ ลูกค้ายังต้องใช้ลิงก์บัตรคิวส่งให้รถคันที่เหลือ
     if ((st === 'PICKUP_ISSUED' || (st === 'AT_QUARRY_LOADING' && tripsLeft > 0)) && o.driver_link) {
-      return '<section class="wp-card overflow-hidden"><div class="px-4 py-3 text-white" style="background:linear-gradient(135deg,#071833,#0B234A)">' +
+      return '<section class="wp-card overflow-hidden"><div class="px-4 py-3 text-white" style="background:#0B234A">' +
         '<div class="font-display font-semibold text-lg flex items-center gap-2">' + U.icon('truck') +
         (st === 'PICKUP_ISSUED' ? 'พร้อมเข้ารับหินแล้ว' : 'กำลังทยอยรับหิน — เสร็จแล้ว ' + o.trips_done + '/' + o.trips.length + ' เที่ยว') + '</div>' +
         '<div class="text-slate-300 text-sm">นัดรับ ' + esc(schedule) + (multi ? ' • ' + o.trips.length + ' เที่ยว' : '') + '</div></div>' +
-        '<div class="wp-card-pad"><p class="mb-3">ส่ง <b>ลิงก์บัตรคิวรับหิน</b> ให้คนขับรถทาง LINE — คนขับเปิดได้ทันทีไม่ต้องล็อกอิน มี QR ยื่นหน้าโรงโม่และแผนที่นำทาง' + (o.money && o.money.terms === 'ON_PICKUP' ? '' : ' <span class="wp-muted">(คนขับจะไม่เห็นราคาและข้อมูลการเงิน)</span>') +
-        (multi ? '<br><b>ลิงก์เดียวใช้ได้กับรถทุกคัน</b> — คนขับแต่ละคันเปิดแล้วเลือกเที่ยวของตัวเอง หรือกด “ส่งลิงก์ให้คันนี้” ที่รายการเที่ยวรถด้านล่าง' : '') + '</p>' +
+        '<div class="wp-card-pad"><p class="mb-3">ส่งบัตรคิวให้คนขับ' + (multi ? ' — ลิงก์เดียวใช้ได้ทุกคัน' : '') + '</p>' +
         payHint(o) +
         '<div class="grid sm:grid-cols-3 gap-2">' +
         '<button class="wp-btn wp-btn-line wp-btn-lg sm:col-span-2" id="share-driver" type="button">' + U.icon('share') + 'แชร์ลิงก์รับหินให้คนขับรถ</button>' +
@@ -198,7 +200,7 @@
     if (m.terms === 'ACCOUNT') return '<div class="wp-alert wp-alert-info mb-3">💳 ค่าหินตัดจากเงินฝาก/เครดิตของคุณตามน้ำหนักที่ชั่งได้จริง — คนขับไม่ต้องจ่ายเงินที่โรงโม่</div>';
     if (m.outstanding > 0) {
       return '<div class="wp-alert wp-alert-warn mb-3"><b>💵 ชำระเงินที่โรงโม่เมื่อรับหิน</b> (เงินสดหรือโอน) — ' +
-        (m.paid > 0 ? 'ชำระแล้ว ' + U.money(m.paid) + ' บาท เหลือ' : '') + 'ประมาณ <b class="num">' + U.money(m.outstanding) + '</b> บาท' +
+        (m.paid > 0 ? (m.terms === 'DEPOSIT' ? 'มัดจำแล้ว ' : 'ชำระแล้ว ') + U.money(m.paid) + ' บาท เหลือ' : '') + 'ประมาณ <b class="num">' + U.money(m.outstanding) + '</b> บาท' +
         (m.by_actual ? ' ยอดจริงคิดตามน้ำหนักที่ชั่งได้' : '') + '<div class="text-sm mt-1">กรุณาแจ้งคนขับให้เตรียมเงิน หรือโอนล่วงหน้าได้ที่กล่อง “การชำระเงิน” ด้านล่าง</div></div>';
     }
     return '';
@@ -395,11 +397,15 @@
       if (slipDraft) showSlipPreview();
       file.addEventListener('change', function () {
         if (!file.files[0]) return;
-        U.compressImage(file.files[0], 1600, 0.85).then(function (img) { slipDraft = img; showSlipPreview(); }, function (e) { U.toast(e.message, 'error'); });
+        U.compressImage(file.files[0], 1600, 0.85).then(function (img) {
+          slipDraft = img;
+          showSlipPreview();
+          U.readSlipQr(img.dataUrl).then(function (q) { if (slipDraft === img) { img.qr = q; img.qrDone = true; showSlipPreview(); } });
+        }, function (e) { U.toast(e.message, 'error'); });
       });
       send.addEventListener('click', function () {
         if (!slipDraft) return;
-        U.busy(send, WPAPI.call('public.uploadSlip', { code: order.tracking_code, image_base64: slipDraft.dataUrl, mime: slipDraft.mime }).then(function (o) {
+        U.busy(send, WPAPI.call('public.uploadSlip', { code: order.tracking_code, image_base64: slipDraft.dataUrl, mime: slipDraft.mime, slip_qr: slipDraft.qr || '' }).then(function (o) {
           slipDraft = null;
           order = o;
           render();
@@ -419,7 +425,7 @@
     img.alt = 'ตัวอย่างสลิป';
     img.className = 'mx-auto max-h-56 rounded-lg';
     box.appendChild(img);
-    box.appendChild(U.el('<div class="text-xs mt-1">แตะเพื่อเปลี่ยนรูป</div>'));
+    box.appendChild(U.el('<div class="text-xs mt-1">' + (slipDraft.qrDone ? (slipDraft.qr ? '✓ อ่าน QR ในสลิปได้ • ' : 'ไม่พบ QR — ควรใช้รูปสลิปเต็มใบจากแอปธนาคาร • ') : '') + 'แตะเพื่อเปลี่ยนรูป</div>'));
     send.disabled = false;
   }
 

@@ -12,3 +12,8 @@ window.WPAT_CONFIG = {
   COMPANY_NAME_TH: 'บริษัท ดับบลิว พัทธ์ จำกัด',
   LOGO: 'assets/logo-wpat.png'
 };
+
+/* เปิดจากเครื่องตัวเอง (localhost) = โหมดเดโมเสมอ — การทดลองแก้หน้าเว็บจะไม่ไปแตะข้อมูลจริงของร้าน */
+if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || /\.localhost$/.test(location.hostname)) {
+  window.WPAT_CONFIG.API_URL = '';
+}

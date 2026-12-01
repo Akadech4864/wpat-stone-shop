@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#0B234A">
+<meta name="theme-color" content="#FFFFFF">
 <title>บัตรคิวรับหิน | W PAT CO.,LTD.</title>
 <link rel="icon" href="assets/logo-wpat-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -25,6 +25,9 @@
  * pickup.html — บัตรคิว/ใบรับหินดิจิทัล สำหรับ "คนขับรถฝั่งลูกค้า"
  * เปิดจากลิงก์ที่ลูกค้าแชร์ให้ทาง LINE (?code=WP-...&key=...) ไม่ต้องล็อกอิน
  * หน้านี้ไม่มีข้อมูลราคา ยอดเงิน สลิป หรือใบเสร็จ (API pickup.* ไม่ส่งมาให้)
+ *
+ * แชร์ตำแหน่งรถ (ถ้าร้านเปิดใช้): ถามคนขับตอนกด "กำลังเดินทางไปโรงโม่" — อนุญาตหรือไม่ก็เดินทางต่อได้เหมือนกัน
+ *   ส่งเฉพาะตำแหน่งล่าสุดระหว่างที่หน้านี้เปิดอยู่ หยุดเองเมื่อรถเข้าโรงโม่ และคนขับกดหยุดได้ทุกเมื่อ
  */
 (function () {
   'use strict';
@@ -52,6 +55,17 @@
     '#pk-qr img,#pk-qr canvas{max-width:100%;height:auto}' +
     '.pk-row{display:flex;align-items:baseline;justify-content:space-between;gap:.75rem;padding:.55rem 0;border-top:1px dashed var(--line)}' +
     '.pk-row:first-child{border-top:0}' +
+    /* แชร์ตำแหน่ง */
+    '.pk-loc{display:flex;align-items:center;gap:.7rem;background:#fff;border:1px solid var(--line);border-radius:1rem;padding:.7rem .85rem;margin-bottom:1rem}' +
+    '.pk-loc.on{border-color:#86EFAC;background:#F0FDF4}' +
+    '.pk-loc-dot{flex:none;width:12px;height:12px;border-radius:50%;background:#16A34A;animation:pk-pulse 1.6s infinite}' +
+    '@keyframes pk-pulse{0%{box-shadow:0 0 0 0 rgba(22,163,74,.45)}100%{box-shadow:0 0 0 9px rgba(22,163,74,0)}}' +
+    '@media (prefers-reduced-motion:reduce){.pk-loc-dot{animation:none}}' +
+    '.pk-loc-t{flex:1;min-width:0;line-height:1.35}.pk-loc-t small{display:block;color:#64748B;font-size:.84rem}' +
+    'html .pk-textbtn{border:0;background:transparent;font:inherit;color:#475569;text-decoration:underline;cursor:pointer;min-height:44px;padding:.4rem .6rem}' +
+    '.pk-notice{margin:.2rem 0 1rem;padding:0;list-style:none}' +
+    '.pk-notice li{display:flex;gap:.6rem;align-items:flex-start;padding:.3rem 0}' +
+    '.pk-notice .wp-icon{flex:none;margin-top:.15rem;color:var(--navy)}' +
     /* ตัวเลือกเที่ยว/รถ (ออเดอร์หลายเที่ยว) */
     '.pk-trip{display:flex;align-items:center;gap:.6rem;width:100%;min-height:58px;padding:.5rem .65rem;border:2px solid var(--line);border-radius:.9rem;background:#fff;font:inherit;color:inherit;cursor:pointer}' +
     '.pk-trip.on{border-color:var(--navy);background:var(--navy-50)}' +
@@ -141,6 +155,102 @@
       'แสดงบัตรคิวนี้ต่อเจ้าหน้าที่หน้าโรงโม่เพื่อเข้ารับหิน</div>';
   }
 
+  /* ---------------- แชร์ตำแหน่งรถให้โรงโม่ (คนขับอนุญาตเอง) ---------------- */
+  var LOC_SEND_MS = 40000;                 // ส่งตำแหน่งถี่สุดทุก 40 วินาที
+  var loc = { watchId: null, on: false, lastSent: 0, lastLat: 0, lastLng: 0, distance: '', at: '', sending: false, wake: null, tripKey: '' };
+  function locKey() { return 'wpat_loc_' + code + '_' + (card && card.trip_no ? card.trip_no : 1); }
+  function locChoice() { try { return localStorage.getItem(locKey()) || ''; } catch (e) { return ''; } }      // '1' อนุญาตแล้ว | '0' เลือกไม่แชร์ | '' ยังไม่ได้ถาม
+  function locRemember(v) { try { localStorage.setItem(locKey(), v); } catch (e) { /* โหมดส่วนตัว */ } }
+  function locSupported() { return !!(navigator.geolocation && window.isSecureContext !== false); }
+  function locAvailable(c) { return !!(c && c.location && c.location.enabled) && locSupported(); }
+  function redraw() { if (card) { lastJson = ''; render(card); } }
+
+  function wakeOn() {
+    if (!navigator.wakeLock || loc.wake || document.hidden) return;
+    navigator.wakeLock.request('screen').then(function (w) {
+      loc.wake = w;
+      w.addEventListener('release', function () { loc.wake = null; });
+    }, function () { /* เครื่องไม่อนุญาต ไม่เป็นไร */ });
+  }
+  function wakeOff() { if (loc.wake) { try { loc.wake.release(); } catch (e) { /* ignore */ } loc.wake = null; } }
+
+  function locSend(pos) {
+    var c = pos.coords, now = Date.now();
+    if (loc.sending || !loc.on) return;
+    var moved = Math.abs(c.latitude - loc.lastLat) + Math.abs(c.longitude - loc.lastLng) > 0.002;   // ≈ 200 เมตร
+    if (loc.lastSent && now - loc.lastSent < LOC_SEND_MS && !(moved && now - loc.lastSent > 20000)) return;
+    loc.sending = true;
+    var args = apiArgs();
+    args.lat = c.latitude; args.lng = c.longitude; args.accuracy = c.accuracy;
+    WPAPI.call('pickup.location', args, { noToken: true }).then(function (r) {
+      loc.sending = false;
+      loc.lastSent = Date.now(); loc.lastLat = c.latitude; loc.lastLng = c.longitude;
+      if (!r.sharing) { locStop(false); redraw(); return; }                 // รถเข้าโรงโม่แล้ว / ร้านปิดฟีเจอร์
+      var changed = loc.distance !== r.distance_km || !loc.at;
+      loc.distance = r.distance_km; loc.at = r.at;
+      if (changed) redraw();
+    }, function () { loc.sending = false; });
+  }
+  function locStart() {
+    if (loc.on || !locSupported()) return;
+    loc.on = true; loc.lastSent = 0; loc.tripKey = locKey();
+    loc.watchId = navigator.geolocation.watchPosition(locSend, function (err) {
+      if (err && err.code === 1) {                                           // เบราว์เซอร์/เครื่องไม่อนุญาต
+        locStop(false);
+        locRemember('0');
+        WPUI.toast('เครื่องนี้ยังไม่อนุญาตให้ใช้ตำแหน่ง — เปิดได้ในการตั้งค่าของเบราว์เซอร์', 'error');
+        redraw();
+      }
+    }, { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+    wakeOn();
+  }
+  /** หยุดแชร์ — tell = แจ้งเซิร์ฟเวอร์ให้ลบตำแหน่งที่เก็บไว้ด้วย */
+  function locStop(tell) {
+    if (loc.watchId !== null) { try { navigator.geolocation.clearWatch(loc.watchId); } catch (e) { /* ignore */ } }
+    loc.watchId = null; loc.on = false; loc.distance = ''; loc.at = '';
+    wakeOff();
+    if (tell) {
+      var args = apiArgs();
+      args.stop = true;
+      WPAPI.call('pickup.location', args, { noToken: true }).catch(function () { /* ลองใหม่ตอนรีเฟรช */ });
+    }
+  }
+  /** เรียกทุกครั้งที่ได้ข้อมูลบัตรคิวใหม่: เริ่ม/หยุดให้ตรงกับสถานะ */
+  function locSync(c) {
+    if (loc.on && (loc.tripKey !== locKey() || !locAvailable(c))) locStop(false);
+    if (!loc.on && locAvailable(c) && locChoice() === '1') locStart();     // เคยอนุญาตไว้แล้ว (เช่น เปิดหน้านี้ใหม่) → แชร์ต่อ
+  }
+  var NOTICE_HTML = '<ul class="pk-notice">' +
+    '<li>' + WPUI.icon('users') + '<span>ผู้ที่เห็น: แอดมินร้านและเจ้าหน้าที่โรงโม่เท่านั้น</span></li>' +
+    '<li>' + WPUI.icon('map') + '<span>ใช้ตำแหน่งล่าสุดของโทรศัพท์เครื่องนี้ ระหว่างที่หน้านี้เปิดอยู่ ไม่เก็บเส้นทางย้อนหลัง</span></li>' +
+    '<li>' + WPUI.icon('check') + '<span>หยุดเองและลบตำแหน่งเมื่อรถเข้าโรงโม่ — กดหยุดแชร์เองได้ทุกเมื่อ</span></li></ul>';
+  /** ถามขออนุญาต → คืน Promise<'allow'|'skip'|null> (null = ปิดหน้าต่างโดยไม่เลือก) */
+  function locAsk(title, allowText, skipText) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var m = WPUI.modal({
+        title: title,
+        html: '<div class="font-display" style="font-weight:600;font-size:1.1rem;color:var(--navy);margin-bottom:.4rem">แชร์ตำแหน่งรถ ให้โรงโม่เตรียมคิวรอ</div>' +
+          '<div class="wp-muted" style="margin-bottom:.3rem">ถึงแล้วเข้าตักได้เร็วขึ้น</div>' + NOTICE_HTML +
+          '<button type="button" class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block" data-allow>' + WPUI.icon('map') + E(allowText) + '</button>' +
+          '<div style="text-align:center;margin-top:.35rem"><button type="button" class="pk-textbtn" data-skip>' + E(skipText) + '</button></div>',
+        onClose: function () { if (!done) resolve(null); }
+      });
+      m.body.querySelector('[data-allow]').addEventListener('click', function () { done = true; m.close(); resolve('allow'); });
+      m.body.querySelector('[data-skip]').addEventListener('click', function () { done = true; m.close(); resolve('skip'); });
+    });
+  }
+  function locRowHtml(c) {
+    if (!locAvailable(c)) return '';
+    if (loc.on) {
+      return '<div class="pk-loc on"><span class="pk-loc-dot"></span><div class="pk-loc-t"><b>กำลังแชร์ตำแหน่งให้โรงโม่</b>' +
+        '<small>' + (loc.distance !== '' && loc.distance !== undefined ? 'ห่างโรงโม่ประมาณ ' + E(WPUI.qty(loc.distance)) + ' กม. • ' : '') + 'เปิดหน้านี้ค้างไว้ระหว่างเดินทาง</small></div>' +
+        '<button type="button" class="wp-btn wp-btn-outline wp-btn-sm" id="pk-loc-stop">หยุดแชร์</button></div>';
+    }
+    return '<div class="pk-loc">' + WPUI.icon('map') + '<div class="pk-loc-t">แชร์ตำแหน่งรถให้โรงโม่เตรียมคิว<small>ยังไม่ได้แชร์</small></div>' +
+      '<button type="button" class="wp-btn wp-btn-primary wp-btn-sm" id="pk-loc-start">แชร์ตำแหน่ง</button></div>';
+  }
+
   /* ---------------- เงิน: เที่ยวนี้ต้องจ่ายที่โรงโม่หรือไม่ (คนขับเห็นตัวเลขเฉพาะเที่ยวที่ต้องจ่าย) ---------------- */
   function payBox(bg, line, ink, title, sub) {
     return '<div style="margin-top:.9rem;background:' + bg + ';border:2px solid ' + line + ';border-radius:.9rem;padding:.75rem .9rem;color:' + ink + '">' +
@@ -215,6 +325,7 @@
     if (json === lastJson) return;
     lastJson = json;
     card = c;
+    locSync(c);
     // ยึดเที่ยวที่กำลังแสดงไว้ — การรีเฟรชอัตโนมัติจะไม่สลับไปเที่ยวอื่นเอง
     if (c.trip_count > 1 && c.trip_no) tripNo = Number(c.trip_no);
     var state = stateOf(c);
@@ -235,6 +346,7 @@
       '<main class="max-w-md mx-auto px-4 pt-4" style="padding-bottom:' + (hasActions ? (showEnRoute && showArrive ? '190px' : '120px') : '2.5rem') + '">' +
       tripsHtml(c) +
       bannerHtml(c, state) +
+      locRowHtml(c) +
       '<section class="wp-ticket">' +
       '<div class="wp-ticket-head"><div class="flex items-start justify-between gap-3">' +
       '<div style="min-width:0"><div style="font-size:.8rem;color:#CBD5E1">รหัสออเดอร์</div>' +
@@ -302,11 +414,44 @@
     var enRouteBtn = document.getElementById('pk-enroute');
     if (enRouteBtn) {
       enRouteBtn.addEventListener('click', function () {
+        // ร้านเปิดให้แชร์ตำแหน่ง และยังไม่เคยเลือกสำหรับเที่ยวนี้ → ถามในขั้นเดียวกับการแจ้งออกเดินทาง (เลือกทางไหนก็ออกเดินทางได้)
+        if (locAvailable(c) && !loc.on && locChoice() === '') {
+          locAsk('กำลังเดินทางไปโรงโม่', 'อนุญาต และออกเดินทาง', 'ออกเดินทางโดยไม่แชร์ตำแหน่ง').then(function (ans) {
+            if (!ans) return;
+            locRemember(ans === 'allow' ? '1' : '0');
+            if (ans === 'allow') locStart();
+            WPUI.busy(enRouteBtn, WPAPI.call('pickup.enRoute', apiArgs(), { noToken: true })).then(function (nc) {
+              render(nc);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              WPUI.toast('แจ้งโรงโม่แล้วว่ากำลังเดินทาง', 'ok');
+            }).catch(function (e) { WPUI.toast(e.message || 'ทำรายการไม่สำเร็จ', 'error'); refresh(true); });
+          });
+          return;
+        }
         act('pickup.enRoute', enRouteBtn, {
           title: 'กำลังเดินทางไปโรงโม่?',
           message: 'ระบบจะแจ้งโรงโม่ล่วงหน้าว่ารถกำลังเดินทางมารับหิน',
           okText: 'ยืนยัน ออกเดินทาง'
         }, 'แจ้งโรงโม่แล้วว่ากำลังเดินทาง');
+      });
+    }
+    var locStartBtn = document.getElementById('pk-loc-start');
+    if (locStartBtn) {
+      locStartBtn.addEventListener('click', function () {
+        locAsk('แชร์ตำแหน่งรถ', 'อนุญาตแชร์ตำแหน่ง', 'ไม่แชร์').then(function (ans) {
+          if (!ans) return;
+          locRemember(ans === 'allow' ? '1' : '0');
+          if (ans === 'allow') { locStart(); redraw(); }
+        });
+      });
+    }
+    var locStopBtn = document.getElementById('pk-loc-stop');
+    if (locStopBtn) {
+      locStopBtn.addEventListener('click', function () {
+        locStop(true);
+        locRemember('0');
+        WPUI.toast('หยุดแชร์ตำแหน่งแล้ว', 'ok');
+        redraw();
       });
     }
     drawQr(c.qr_text || c.tracking_code);
@@ -414,6 +559,7 @@
   }, 30000);
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && card && !document.querySelector('.wp-backdrop')) refresh(true);
+    if (!document.hidden && loc.on) wakeOn();          // กลับมาที่หน้านี้: ขอให้จอไม่ดับระหว่างแชร์ตำแหน่งอีกครั้ง
   });
 
   first();

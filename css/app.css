@@ -34,20 +34,35 @@ h1, h2, h3, h4, .font-display { font-family: 'Prompt', 'Sarabun', sans-serif; le
 [hidden] { display: none !important; }
 .num { font-variant-numeric: tabular-nums; }
 
-/* ---------- Topbar ---------- */
+/* ---------- Topbar (มินิมอล: พื้นขาว เส้นบาง) ---------- */
 .wp-topbar {
-  background: linear-gradient(135deg, var(--navy-900), var(--navy) 55%, var(--navy-700));
-  color: #fff;
-  border-bottom: 3px solid var(--gold);
+  background: rgba(255,255,255,.94);
+  -webkit-backdrop-filter: saturate(1.4) blur(10px); backdrop-filter: saturate(1.4) blur(10px);
+  color: var(--navy);
+  border-bottom: 1px solid var(--line);
   position: sticky; top: 0; z-index: 30;
 }
-.wp-topbar-inner { max-width: 1280px; margin: 0 auto; padding: .6rem 1rem; display: flex; align-items: center; gap: .75rem; }
-.wp-logo { width: 44px; height: 44px; border-radius: 12px; background: #fff; padding: 3px; flex: none; object-fit: contain; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
-.wp-topbar-title { font-family: 'Prompt', sans-serif; font-weight: 600; font-size: 1.02rem; line-height: 1.2; }
-.wp-topbar-sub { font-size: .78rem; color: #CBD5E1; line-height: 1.2; }
-.wp-topbar-actions { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
-.wp-topbar .wp-btn-ghost { color: #E2E8F0; }
-.wp-topbar .wp-btn-ghost:hover { background: rgba(255,255,255,.12); }
+.wp-topbar-inner { max-width: 1280px; margin: 0 auto; padding: .5rem .75rem; display: flex; align-items: center; gap: .6rem; min-height: 56px; }
+@media (min-width: 640px) { .wp-topbar-inner { padding: .5rem 1rem; gap: .75rem; } }
+.wp-logo { width: 36px; height: 36px; border-radius: 10px; background: #fff; flex: none; object-fit: contain; }
+.wp-brand { display: flex; align-items: center; gap: .6rem; color: inherit; text-decoration: none; min-width: 0; }
+.wp-topbar-title { font-family: 'Prompt', sans-serif; font-weight: 600; font-size: 1rem; line-height: 1.2; }
+.wp-topbar-sub { font-size: .76rem; color: var(--muted); line-height: 1.2; }
+.wp-topbar-title, .wp-topbar-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 639px) { .wp-topbar-sub { display: none; } .wp-topbar .wp-navbtn { width: 32px; height: 32px; } }
+.wp-topbar-actions { margin-left: auto; display: flex; align-items: center; gap: .35rem; }
+
+/* ---------- ปุ่มย้อนกลับ / ไปข้างหน้า (ทุกหน้า) ---------- */
+.wp-navbtns { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+html .wp-navbtn {
+  width: 36px; height: 36px; border-radius: 50%; border: 0; background: transparent; color: var(--navy);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background .15s, opacity .15s;
+}
+html .wp-navbtn:hover { background: var(--navy-50); }
+.wp-navbtn:focus-visible { outline: 3px solid rgba(234,179,56,.55); outline-offset: 1px; }
+.wp-navbtn:disabled { opacity: .28; cursor: default; }
+html .wp-navbtn:disabled:hover { background: transparent; }
+.wp-navbtn .wp-icon { width: 22px; height: 22px; }
 
 /* ---------- Buttons ---------- */
 .wp-btn {
@@ -62,7 +77,7 @@ h1, h2, h3, h4, .font-display { font-family: 'Prompt', 'Sarabun', sans-serif; le
 .wp-btn:focus-visible, .wp-input:focus-visible, .wp-select:focus-visible, .wp-textarea:focus-visible { outline: 3px solid rgba(234,179,56,.55); outline-offset: 1px; }
 html .wp-btn-primary { background: var(--navy); color: #fff; }
 html .wp-btn-primary:hover { background: var(--navy-700); }
-html .wp-btn-gold { background: var(--gold); color: var(--navy-900); font-weight: 600; box-shadow: 0 2px 0 var(--gold-600); }
+html .wp-btn-gold { background: var(--gold); color: var(--navy-900); font-weight: 600; }
 html .wp-btn-gold:hover { background: #F0C050; }
 html .wp-btn-outline { background: #fff; color: var(--navy); border-color: #CBD5E1; }
 html .wp-btn-outline:hover { border-color: var(--navy); background: var(--navy-50); }
@@ -80,12 +95,12 @@ html .wp-btn-line:hover { background: #05B34C; }
 .wp-icon { width: 1.2em; height: 1.2em; flex: none; }
 
 /* ---------- Card / Section ---------- */
-.wp-card { background: #fff; border: 1px solid var(--line); border-radius: 1rem; box-shadow: 0 1px 2px rgba(11,35,74,.05); }
+.wp-card { background: #fff; border: 1px solid var(--line); border-radius: 1rem; }
 .wp-card-pad { padding: 1rem; }
 @media (min-width: 640px) { .wp-card-pad { padding: 1.25rem; } }
 .wp-card-title { font-family: 'Prompt', sans-serif; font-weight: 600; color: var(--navy); font-size: 1.02rem; display: flex; align-items: center; gap: .5rem; }
-.wp-section-title { font-family: 'Prompt', sans-serif; font-weight: 600; color: var(--navy); font-size: 1.25rem; }
-.wp-gold-bar { display: inline-block; width: 4px; height: 1.1em; border-radius: 2px; background: var(--gold); vertical-align: -2px; margin-right: .5rem; }
+.wp-section-title { font-family: 'Prompt', sans-serif; font-weight: 600; color: var(--navy); font-size: 1.2rem; }
+.wp-gold-bar { display: none; }
 .wp-muted { color: var(--muted); }
 .wp-kv { display: grid; grid-template-columns: minmax(96px, 34%) 1fr; gap: .3rem .75rem; font-size: .95rem; }
 .wp-kv dt { color: var(--muted); }
@@ -182,9 +197,8 @@ html .wp-x:hover { background: #E2E8F0; }
 .wp-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(100vw, 620px); background: var(--bg); z-index: 51; overflow-y: auto; box-shadow: -12px 0 40px rgba(7,24,51,.3); animation: wp-slide .22s ease-out; }
 .wp-drawer.wide { width: min(100vw, 860px); }
 @keyframes wp-slide { from { transform: translateX(40px); opacity: .4; } to { transform: none; opacity: 1; } }
-.wp-drawer-head { position: sticky; top: 0; z-index: 3; background: var(--navy); color: #fff; padding: .8rem 1rem; display: flex; align-items: center; gap: .75rem; border-bottom: 3px solid var(--gold); }
-.wp-drawer-head h3 { margin: 0; flex: 1; font-size: 1.05rem; font-weight: 600; }
-.wp-drawer-head .wp-x { background: rgba(255,255,255,.15); color: #fff; }
+.wp-drawer-head { position: sticky; top: 0; z-index: 3; background: #fff; color: var(--navy); padding: .6rem .75rem; display: flex; align-items: center; gap: .5rem; border-bottom: 1px solid var(--line); }
+.wp-drawer-head h3 { margin: 0; flex: 1; font-size: 1.05rem; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wp-drawer-body { padding: 1rem; display: flex; flex-direction: column; gap: 1rem; }
 
 #wp-overlay { position: fixed; inset: 0; z-index: 90; background: rgba(248,250,252,.82); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .9rem; backdrop-filter: blur(2px); }
@@ -199,11 +213,11 @@ html .wp-x:hover { background: #E2E8F0; }
 .wp-empty b { display: block; color: var(--ink); font-family: 'Prompt', sans-serif; font-weight: 500; }
 
 /* ---------- แถบเมนูล่าง (มือถือ) ---------- */
-.wp-tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: #fff; border-top: 1px solid var(--line); display: flex; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -4px 16px rgba(11,35,74,.06); }
+.wp-tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: #fff; border-top: 1px solid var(--line); display: flex; padding-bottom: env(safe-area-inset-bottom); }
 .wp-tabbar a, .wp-tabbar button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: .45rem .2rem .4rem; font-size: .7rem; color: #64748B; text-decoration: none; background: none; border: 0; font-family: 'Prompt', sans-serif; cursor: pointer; position: relative; }
 .wp-tabbar .wp-icon { width: 24px; height: 24px; }
 .wp-tabbar .active { color: var(--navy); font-weight: 600; }
-.wp-tabbar .active::before { content: ''; position: absolute; top: 0; left: 28%; right: 28%; height: 3px; border-radius: 0 0 3px 3px; background: var(--gold); }
+.wp-tabbar a:not(.active), .wp-tabbar button:not(.active) { color: #94A3B8; }
 .wp-has-tabbar { padding-bottom: 76px; }
 
 /* ---------- แท็บ / ชิป ---------- */
@@ -214,14 +228,15 @@ html .wp-tab { flex: none; padding: .45rem .9rem; border-radius: 999px; border: 
 .wp-tab .cnt { display: inline-block; min-width: 1.3em; padding: 0 .35em; margin-left: .3rem; border-radius: 999px; background: var(--gold); color: var(--navy-900); font-size: .75rem; font-weight: 700; text-align: center; }
 
 /* ---------- โหมดเดโม ---------- */
-#wp-demo-bar { background: repeating-linear-gradient(135deg, #FDF6E3, #FDF6E3 12px, #FBEFC9 12px, #FBEFC9 24px); color: #7A5200; font-size: .82rem; border-bottom: 1px solid #F3D98B; }
-#wp-demo-bar .in { max-width: 1280px; margin: 0 auto; padding: .35rem 1rem; display: flex; gap: .5rem .9rem; align-items: center; flex-wrap: wrap; }
+#wp-demo-bar { background: #FDF6E3; color: #7A5200; font-size: .8rem; border-bottom: 1px solid #F3D98B; }
+#wp-demo-bar .in { max-width: 1280px; margin: 0 auto; padding: .3rem .75rem; display: flex; gap: .4rem .6rem; align-items: center; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+#wp-demo-bar .in::-webkit-scrollbar { display: none; }
 #wp-demo-bar button, #wp-demo-bar a { background: #fff; border: 1px solid #E8C766; border-radius: 999px; padding: .12rem .65rem; font-size: .78rem; color: #7A5200; cursor: pointer; text-decoration: none; font-family: inherit; }
 #wp-demo-bar button:hover, #wp-demo-bar a:hover { background: #FFF8E1; }
 
 /* ---------- บัตรคิว (pickup) ---------- */
-.wp-ticket { background: #fff; border-radius: 1.25rem; overflow: hidden; box-shadow: 0 10px 30px rgba(11,35,74,.16); border: 1px solid var(--line); }
-.wp-ticket-head { background: linear-gradient(135deg, var(--navy-900), var(--navy)); color: #fff; padding: 1rem 1.1rem; border-bottom: 4px solid var(--gold); }
+.wp-ticket { background: #fff; border-radius: 1.25rem; overflow: hidden; box-shadow: 0 6px 24px rgba(11,35,74,.08); border: 1px solid var(--line); }
+.wp-ticket-head { background: var(--navy); color: #fff; padding: 1rem 1.1rem; }
 .wp-ticket-cut { position: relative; border-top: 2px dashed #CBD5E1; margin: 0 1rem; }
 .wp-ticket-cut::before, .wp-ticket-cut::after { content: ''; position: absolute; top: -13px; width: 24px; height: 24px; border-radius: 50%; background: var(--bg); border: 1px solid var(--line); }
 .wp-ticket-cut::before { left: -29px; }

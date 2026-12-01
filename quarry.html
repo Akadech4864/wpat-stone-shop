@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#0B234A">
+<meta name="theme-color" content="#FFFFFF">
 <title>ฝ่ายโรงโม่หิน — คิวรถเข้ารับหิน | W PAT CO.,LTD.</title>
 <link rel="icon" href="assets/logo-wpat-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -143,15 +143,15 @@
     if (p.mode === 'PAID') {
       return hasVal(p.collected)
         ? payBox('#F0FDF4', '#BBF7D0', '#166534', '✅ เก็บเงินแล้ว ' + E(WPUI.money(p.collected)) + ' บาท', p.method_label ? E(p.method_label) : '')
-        : payBox('#F0FDF4', '#BBF7D0', '#166534', '✅ ชำระเงินแล้ว', 'ไม่ต้องเก็บเงินจากคนขับ');
+        : payBox('#F0FDF4', '#BBF7D0', '#166534', '✅ ชำระเงินแล้ว', 'ไม่ต้องเก็บเงินจากคนขับ' + (p.terms === 'BEFORE' ? ' — ลูกค้าโอนก่อนเข้ารับหิน' : ''));
     }
     if (p.weighed) {
       return hasVal(p.due)
-        ? payBox('#FEF2F2', '#FECACA', '#991B1B', '💵 ต้องเก็บเงินจากคนขับ ' + bigBaht(p.due), 'คิดตามน้ำหนักที่ชั่งได้จริง — รับเงินแล้วกด “รับเงินแล้ว”')
+        ? payBox('#FEF2F2', '#FECACA', '#991B1B', '💵 ต้องเก็บเงินจากคนขับ ' + bigBaht(p.due), (p.terms === 'DEPOSIT' ? 'หักมัดจำแล้ว • ' : '') + 'คิดตามน้ำหนักที่ชั่งได้จริง — รับเงินแล้วกด “รับเงินแล้ว”')
         : payBox('#FEF2F2', '#FECACA', '#991B1B', '💵 ลูกค้ายังไม่ชำระเงิน', 'แจ้งแอดมินให้ยืนยันรับเงินก่อนปล่อยรถ');
     }
     return hasVal(p.est)
-      ? payBox('#FFFBEB', '#FDE68A', '#92400E', '💵 เก็บเงินเมื่อรับหิน', 'ประมาณ ' + E(WPUI.money(p.est)) + ' บาท — ยอดจริงคิดตามน้ำหนักที่ชั่งได้')
+      ? payBox('#FFFBEB', '#FDE68A', '#92400E', p.terms === 'DEPOSIT' ? '💵 มัดจำแล้ว — เก็บส่วนที่เหลือเมื่อรับหิน' : '💵 เก็บเงินเมื่อรับหิน', 'ประมาณ ' + E(WPUI.money(p.est)) + ' บาท — ยอดจริงคิดตามน้ำหนักที่ชั่งได้')
       : payBox('#FFFBEB', '#FDE68A', '#92400E', '💵 ลูกค้ายังไม่ชำระเงิน', 'ชั่งน้ำหนักแล้วแจ้งแอดมินเรื่องการชำระ');
   }
 
@@ -174,6 +174,8 @@
     var weigh = safeUrl(v.weighbridge_url);
     var times = [];
     if (v.en_route_at && !v.arrived_at) times.push('ออกเดินทาง ' + WPUI.thaiDate(v.en_route_at, true));
+    // คนขับแชร์ตำแหน่งไว้: บอกระยะทางถึงโรงโม่ (เส้นตรง) และความสดของข้อมูล
+    if (v.loc && !v.arrived_at) times.push('📍 ' + (v.loc.distance_km !== '' ? 'ห่างประมาณ ' + WPUI.qty(v.loc.distance_km) + ' กม.' : 'แชร์ตำแหน่งอยู่') + ' (' + (v.loc.age_min < 1 ? 'เมื่อสักครู่' : v.loc.age_min + ' นาทีที่แล้ว') + ')');
     if (v.arrived_at) times.push('เข้าโรงโม่ ' + WPUI.thaiDate(v.arrived_at, true));
     if (v.released_at) times.push('ปล่อยรถ ' + WPUI.thaiDate(v.released_at, true));
     return '<div class="flex items-start justify-between gap-3">' +
@@ -357,12 +359,30 @@
         '<div class="wp-field"><label class="wp-label" for="co-amt">จำนวนเงินที่รับ (บาท)</label>' +
         '<input class="wp-input" id="co-amt" inputmode="decimal" autocomplete="off" value="' + E(due.toFixed(2)) + '" style="font-size:1.25rem;min-height:54px">' +
         '<div class="wp-help">ถ้ารับได้ไม่ครบให้แก้ตัวเลข — ส่วนที่ค้างระบบจะแจ้งแอดมินให้ตามเก็บ</div></div>' +
+        '<div class="wp-field"><span class="wp-label">แนบหลักฐาน (ไม่บังคับ)</span>' +
+        '<label class="wp-btn wp-btn-outline" style="min-height:52px;width:100%;cursor:pointer"><input type="file" accept="image/*" id="co-ev" hidden>' +
+        '<span id="co-ev-t">📷 รูปสลิป / เงินสด / ใบรับเงิน</span></label>' +
+        '<div class="wp-help" id="co-ev-h">แอดมินเปิดดูได้ในออเดอร์นี้</div></div>' +
         '<div class="wp-alert wp-alert-danger" id="co-err" hidden></div>',
       footer: '<button type="button" class="wp-btn wp-btn-outline" data-no style="min-height:52px">ยังไม่ได้รับ</button>' +
         '<button type="button" class="wp-btn wp-btn-gold q-btn" data-yes>✅ ยืนยันรับเงินแล้ว</button>'
     });
     var err = m.body.querySelector('#co-err');
     var amtEl = m.body.querySelector('#co-amt');
+    var evidence = null;   // หลักฐานรับเงิน { dataUrl, mime, qr }
+    m.body.querySelector('#co-ev').addEventListener('change', function () {
+      var f = this.files[0];
+      if (!f) return;
+      WPUI.compressImage(f, 1600, 0.85).then(function (img) {
+        evidence = img;
+        m.body.querySelector('#co-ev-t').textContent = '✓ แนบรูปแล้ว — แตะเพื่อเปลี่ยน';
+        WPUI.readSlipQr(img.dataUrl).then(function (q) {
+          if (evidence !== img) return;
+          img.qr = q;
+          if (q) m.body.querySelector('#co-ev-h').textContent = '✓ อ่าน QR ในสลิปได้ — ระบบบันทึกเลขอ้างอิงให้';
+        });
+      }, function (e) { WPUI.toast(e.message, 'error'); });
+    });
     WPUI.qsa('[data-method]', m.body).forEach(function (b) {
       b.addEventListener('click', function () {
         method = b.getAttribute('data-method');
@@ -385,7 +405,9 @@
         amtEl.focus();
         return;
       }
-      WPUI.busy(this, WPAPI.call('quarry.collect', tripArgs(v, { method: method, amount: amount }))).then(function (res) {
+      WPUI.busy(this, WPAPI.call('quarry.collect', tripArgs(v, evidence
+        ? { method: method, amount: amount, evidence_image_base64: evidence.dataUrl, evidence_mime: evidence.mime, slip_qr: evidence.qr || '' }
+        : { method: method, amount: amount }))).then(function (res) {
         m.close();
         var left = res && res.pay && res.pay.mode === 'COLLECT' ? Number(res.pay.due) || 0 : 0;
         WPUI.toast('รับเงิน ' + WPUI.money(amount) + ' บาท แล้ว' + (left > 0 ? ' • ยังค้างอีก ' + WPUI.money(left) + ' บาท' : ' • ปล่อยรถทะเบียน ' + (v.truck_plate || '') + ' ได้'), 'ok');

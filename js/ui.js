@@ -68,6 +68,9 @@
     nav: '<path d="M3 11l18-8-8 18-2-8z"/>',
     copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16V5a2 2 0 0 1 2-2h11"/>',
     chevron: '<path d="M9 5l7 7-7 7"/>',
+    back: '<path d="M15 5l-7 7 7 7"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.600 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
     money: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 9.5v.01M18 14.5v.01"/>',
@@ -129,6 +132,125 @@
     setTimeout(function () { t.style.transition = 'opacity .3s'; t.style.opacity = '0'; setTimeout(function () { t.remove(); }, 320); }, type === 'error' ? 5200 : 3200);
   }
 
+  /* ---------------- ย้อนกลับ / ไปข้างหน้า ----------------
+   * - ปุ่ม ‹ › ในแถบหัวทุกหน้า ทำงานเหมือนปุ่ม Back/Forward ของเบราว์เซอร์
+   * - หน้าต่างซ้อน (Drawer / Modal) จดลงประวัติด้วย → กด Back (รวมปุ่ม Back ของมือถือ) = ปิดหน้าต่างซ้อนก่อน
+   * - ทุก Entry ถูกประทับเลขลำดับ (wpN) เพื่อรู้ทิศทาง ถอย/เดินหน้า และข้าม Entry ของหน้าต่างที่ปิดไปแล้ว
+   */
+  var NAV_KEY = 'wpat_nav_n';
+  var navMem = 0, navCur = null, ovStack = [];
+  function navNext() {
+    var n = navMem;
+    try { n = Math.max(n, Number(sessionStorage.getItem(NAV_KEY)) || 0); } catch (e) { /* ignore */ }
+    navMem = n + 1;
+    try { sessionStorage.setItem(NAV_KEY, String(navMem)); } catch (e) { /* ignore */ }
+    return navMem;
+  }
+  function navStamp() {
+    var s = null;
+    try { s = history.state; } catch (e) { /* ignore */ }
+    if (!s || typeof s !== 'object' || !s.wpN) {
+      var o = {};
+      if (s && typeof s === 'object') { for (var k in s) { if (Object.prototype.hasOwnProperty.call(s, k)) o[k] = s[k]; } }
+      o.wpN = navNext();
+      try { history.replaceState(o, ''); } catch (e) { /* ignore */ }
+      s = o;
+    }
+    navCur = s;
+    navSync();
+  }
+  function canBack() {
+    var n = window.navigation;
+    if (n && typeof n.canGoBack === 'boolean') return n.canGoBack;
+    return history.length > 1;
+  }
+  function navSync() {
+    var n = window.navigation;
+    var fwd = !(n && typeof n.canGoForward === 'boolean') || n.canGoForward;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-wp-nav]'), function (b) {
+      if (b.getAttribute('data-wp-nav') === 'forward') b.disabled = !fwd;
+      else b.disabled = !canBack() && !ovStack.length && !navHomeOf(b);
+    });
+  }
+  /** หน้าหลักที่ปุ่มย้อนกลับพาไป เมื่อไม่มีประวัติให้ถอย (เช่น เปิดจากลิงก์ใน LINE) — ว่าง = อยู่หน้าหลักอยู่แล้ว */
+  function navHomeOf(b) {
+    var home = b.getAttribute('data-wp-home') || '';
+    if (!home) return '';
+    try {
+      var u = new URL(home, location.href);
+      if (u.pathname === location.pathname && (u.hash || '#home') === (location.hash || '#home')) return '';
+      if (u.pathname === location.pathname && !u.hash) return '';
+    } catch (e) { /* ignore */ }
+    return home;
+  }
+  function navBack(home) {
+    if (ovStack.length || canBack()) { history.back(); return; }
+    if (home) location.href = home;
+  }
+  function navButtons(home) {
+    return '<span class="wp-navbtns no-print">' +
+      '<button type="button" class="wp-navbtn" data-wp-nav="back" data-wp-home="' + esc(home || '') + '" aria-label="ย้อนกลับ" title="ย้อนกลับ">' + icon('back') + '</button>' +
+      '<button type="button" class="wp-navbtn" data-wp-nav="forward" aria-label="ไปข้างหน้า" title="ไปข้างหน้า">' + icon('chevron') + '</button></span>';
+  }
+  /** จดหน้าต่างซ้อนลงประวัติ — คืน entry ไว้ให้ ovDrop ตอนปิดด้วยปุ่มบนจอ */
+  function ovPush(closeFn) {
+    var entry = { close: closeFn };
+    ovStack.push(entry);
+    try {
+      var s = { wpN: navNext(), wpOv: 1 };
+      history.pushState(s, '');
+      navCur = s;
+    } catch (e) { /* ignore */ }
+    navSync();
+    return entry;
+  }
+  function ovDrop(entry) {
+    var i = ovStack.indexOf(entry);
+    if (i >= 0) ovStack.splice(i, 1);
+    navSync();
+  }
+  window.addEventListener('popstate', function () {
+    var prev = navCur, s = null;
+    try { s = history.state; } catch (e) { /* ignore */ }
+    var known = !!(s && typeof s === 'object' && s.wpN);
+    navStamp();
+    if (ovStack.length) {            // มีหน้าต่างซ้อนเปิดอยู่ → Back = ปิดบนสุด
+      var top = ovStack.pop();
+      try { top.close(); } catch (e) { /* ignore */ }
+      navSync();
+      return;
+    }
+    if (!known || !prev) return;     // Entry ใหม่ (เช่นกดลิงก์ #) ไม่ต้องข้าม
+    var goingBack = navCur.wpN < prev.wpN;
+    // Entry ของหน้าต่างที่ปิดไปแล้ว หน้าจอไม่เปลี่ยน → ข้ามให้ ผู้ใช้จะได้ไม่ต้องกดซ้ำ
+    if (goingBack && prev.wpOv) { history.back(); return; }
+    if (!goingBack && navCur.wpOv) history.forward();
+  });
+  window.addEventListener('hashchange', navStamp);
+  window.addEventListener('pageshow', navStamp);
+  if (window.navigation && window.navigation.addEventListener) {
+    try { window.navigation.addEventListener('currententrychange', function () { setTimeout(navSync, 0); }); } catch (e) { /* ignore */ }
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('[data-wp-nav]') : null;
+    if (!b) return;
+    e.preventDefault();
+    if (b.getAttribute('data-wp-nav') === 'forward') { history.forward(); return; }
+    navBack(navHomeOf(b));
+  });
+  navStamp();
+  // หน้าเว็บวาดแถบหัวใหม่บ่อย → ปรับสถานะปุ่ม ‹ › ตามทุกครั้งที่ DOM เปลี่ยน (รวบเป็นเฟรมละครั้ง)
+  if (window.MutationObserver) {
+    var navRaf = 0;
+    var startObs = function () {
+      new MutationObserver(function () {
+        if (navRaf) return;
+        navRaf = setTimeout(function () { navRaf = 0; navSync(); }, 60);
+      }).observe(document.body, { childList: true, subtree: true });
+    };
+    if (document.body) startObs(); else document.addEventListener('DOMContentLoaded', startObs);
+  }
+
   /* ---------------- Modal ---------------- */
   function modal(opts) {
     opts = opts || {};
@@ -137,10 +259,11 @@
       '<div class="wp-modal-body"></div>' + (opts.footer ? '<div class="wp-modal-foot">' + opts.footer + '</div>' : '') + '</div></div>');
     var body = back.querySelector('.wp-modal-body');
     if (opts.html) body.innerHTML = opts.html;
-    var closed = false;
+    var closed = false, nav = null;
     function close(result) {
       if (closed) return;
       closed = true;
+      if (nav) ovDrop(nav);
       back.remove();
       document.removeEventListener('keydown', onKey);
       if (opts.onClose) opts.onClose(result);
@@ -150,6 +273,7 @@
     back.addEventListener('mousedown', function (e) { if (e.target === back && !opts.persistent) close(); });
     document.addEventListener('keydown', onKey);
     document.body.appendChild(back);
+    if (!opts.persistent) nav = ovPush(function () { close(); });
     return { el: back, body: body, foot: back.querySelector('.wp-modal-foot'), close: close };
   }
 
@@ -207,14 +331,16 @@
     opts = opts || {};
     var back = el('<div class="wp-drawer-backdrop"></div>');
     var dr = el('<aside class="wp-drawer ' + (opts.wide ? 'wide' : '') + '" role="dialog" aria-modal="true">' +
-      '<div class="wp-drawer-head"><h3>' + esc(opts.title || '') + '</h3><button class="wp-x" type="button" aria-label="ปิด">×</button></div>' +
+      '<div class="wp-drawer-head"><button class="wp-navbtn" type="button" data-drawer-back aria-label="ย้อนกลับ" title="ย้อนกลับ">' + icon('back') + '</button>' +
+      '<h3>' + esc(opts.title || '') + '</h3><button class="wp-x" type="button" aria-label="ปิด">×</button></div>' +
       '<div class="wp-drawer-body"></div></aside>');
     var body = dr.querySelector('.wp-drawer-body');
     if (opts.html) body.innerHTML = opts.html;
-    var closed = false;
+    var closed = false, nav = null;
     function close() {
       if (closed) return;
       closed = true;
+      if (nav) ovDrop(nav);
       back.remove(); dr.remove();
       document.removeEventListener('keydown', onKey);
       if (opts.onClose) opts.onClose();
@@ -222,9 +348,11 @@
     function onKey(e) { if (e.key === 'Escape' && !document.querySelector('.wp-backdrop')) close(); }
     back.addEventListener('click', close);
     dr.querySelector('.wp-x').addEventListener('click', close);
+    dr.querySelector('[data-drawer-back]').addEventListener('click', close);
     document.addEventListener('keydown', onKey);
     document.body.appendChild(back);
     document.body.appendChild(dr);
+    nav = ovPush(close);
     return { el: dr, body: body, close: close, setTitle: function (t) { dr.querySelector('h3').textContent = t; } };
   }
 
@@ -271,15 +399,62 @@
     });
   }
 
+  /* ---------------- สลิปโอนเงิน: อ่าน QR ในรูป (ธนาคารผู้โอน + เลขอ้างอิงรายการ) ----------------
+     โหลดตัวอ่าน QR เฉพาะตอนมีการแนบรูป (ล็อกรุ่นและตรวจลายนิ้วมือไฟล์) — อ่านไม่ได้ = คืน '' ไม่ขวางการอัปโหลด */
+  var qrLib = null;
+  function loadQrLib() {
+    if (window.jsQR) return Promise.resolve(window.jsQR);
+    if (!qrLib) {
+      qrLib = new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+        s.integrity = 'sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx';
+        s.crossOrigin = 'anonymous';
+        s.onload = function () { if (window.jsQR) resolve(window.jsQR); else reject(new Error('jsQR')); };
+        s.onerror = function () { qrLib = null; reject(new Error('jsQR')); };
+        document.head.appendChild(s);
+      });
+    }
+    return qrLib;
+  }
+  function readSlipQr(dataUrl) {
+    return loadQrLib().then(function (jsQR) {
+      return new Promise(function (resolve) {
+        var img = new Image();
+        img.onload = function () {
+          // ทั้งรูป → ครึ่งล่าง/ครึ่งบนขยาย 2 เท่า (QR บนสลิปมักเล็กและอยู่มุมรูป)
+          var W = img.width, H = img.height;
+          var views = [[0, 0, W, H, 1], [0, H / 2, W, H / 2, 2], [0, 0, W, H / 2, 2]];
+          for (var i = 0; i < views.length; i++) {
+            var v = views[i], k = Math.min(v[4], 2400 / Math.max(v[2], v[3]));
+            var c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(v[2] * k));
+            c.height = Math.max(1, Math.round(v[3] * k));
+            var g = c.getContext('2d');
+            g.fillStyle = '#fff';
+            g.fillRect(0, 0, c.width, c.height);
+            g.drawImage(img, v[0], v[1], v[2], v[3], 0, 0, c.width, c.height);
+            var hit = null;
+            try { hit = jsQR(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: 'attemptBoth' }); } catch (e) { hit = null; }
+            if (hit && hit.data) { resolve(String(hit.data)); return; }
+          }
+          resolve('');
+        };
+        img.onerror = function () { resolve(''); };
+        img.src = dataUrl;
+      });
+    }).catch(function () { return ''; });
+  }
+
   /* ---------------- ชิ้นส่วน HTML ---------------- */
   function topbar(opts) {
     opts = opts || {};
     var cfg = window.WPAT_CONFIG || {};
-    return '<header class="wp-topbar"><div class="wp-topbar-inner">' +
-      '<a href="' + esc(opts.home || 'index.html') + '" style="display:flex;align-items:center;gap:.7rem;color:inherit;text-decoration:none;min-width:0">' +
+    return '<header class="wp-topbar"><div class="wp-topbar-inner">' + (opts.nav === false ? '' : navButtons(opts.home || 'index.html')) +
+      '<a class="wp-brand" href="' + esc(opts.home || 'index.html') + '">' +
       '<img class="wp-logo" src="' + esc(cfg.LOGO || 'assets/logo-wpat.png') + '" alt="W PAT CO.,LTD.">' +
-      '<span style="min-width:0"><span class="wp-topbar-title" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(opts.title || cfg.COMPANY_NAME || 'W PAT CO.,LTD.') + '</span>' +
-      (opts.subtitle ? '<span class="wp-topbar-sub" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(opts.subtitle) + '</span>' : '') + '</span></a>' +
+      '<span style="min-width:0"><span class="wp-topbar-title">' + esc(opts.title || cfg.COMPANY_NAME || 'W PAT CO.,LTD.') + '</span>' +
+      (opts.subtitle ? '<span class="wp-topbar-sub">' + esc(opts.subtitle) + '</span>' : '') + '</span></a>' +
       '<div class="wp-topbar-actions">' + (opts.actions || '') + '</div></div></header>';
   }
 
@@ -350,10 +525,10 @@
   /* ---------------- แถบโหมดเดโม ---------------- */
   function mountDemoBar() {
     if (!window.WPAPI || !WPAPI.isDemo || document.getElementById('wp-demo-bar')) return;
-    var bar = el('<div id="wp-demo-bar" class="no-print"><div class="in"><b>🧪 โหมดเดโม</b><span>ข้อมูลตัวอย่างเก็บในเบราว์เซอร์นี้ ยังไม่ได้เชื่อมต่อระบบจริง</span>' +
-      '<span style="margin-left:auto;display:flex;gap:.4rem;flex-wrap:wrap">' +
+    var bar = el('<div id="wp-demo-bar" class="no-print"><div class="in"><b title="ข้อมูลตัวอย่างเก็บในเบราว์เซอร์นี้ ยังไม่ได้เชื่อมต่อระบบจริง">🧪 เดโม</b>' +
+      '<span style="margin-left:auto;display:flex;gap:.4rem">' +
       '<a href="index.html">ลูกค้า</a><a href="admin.html">แอดมิน</a><a href="quarry.html">โรงโม่</a>' +
-      '<button type="button" data-line>📱 LINE ที่ระบบส่ง</button><button type="button" data-reset>↺ รีเซ็ต</button></span></div></div>');
+      '<button type="button" data-line>📱 LINE</button><button type="button" data-reset>↺ รีเซ็ต</button></span></div></div>');
     document.body.insertBefore(bar, document.body.firstChild);
     bar.querySelector('[data-reset]').addEventListener('click', function () {
       confirmDialog({ title: 'รีเซ็ตข้อมูลเดโม', message: 'ล้างข้อมูลตัวอย่างทั้งหมดในเบราว์เซอร์นี้แล้วสร้างใหม่?', okText: 'รีเซ็ต', danger: true }).then(function (yes) {
@@ -415,8 +590,9 @@
   window.WPUI = {
     STATUS_META: STATUS_META, esc: esc, num: num, money: money, qty: qty, thaiDate: thaiDate, thaiDayName: thaiDayName, today: today,
     icon: icon, statusBadge: statusBadge, el: el, toast: toast, modal: modal, confirm: confirmDialog, prompt: promptDialog,
-    drawer: drawer, loading: loading, busy: busy, compressImage: compressImage, topbar: topbar, stepper: stepper, hsteps: hsteps,
+    drawer: drawer, loading: loading, busy: busy, compressImage: compressImage, readSlipQr: readSlipQr, topbar: topbar, stepper: stepper, hsteps: hsteps,
     empty: empty, docButtons: docButtons, copy: copy, shareLine: shareLine, downloadText: downloadText, mapsUrl: mapsUrl,
+    navButtons: navButtons, navBack: navBack, navSync: navSync, navOverlay: ovPush, navOverlayDrop: ovDrop,
     qs: function (sel, root) { return (root || document).querySelector(sel); },
     qsa: function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
   };

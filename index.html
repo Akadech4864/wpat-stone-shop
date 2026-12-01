@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0B234A">
+<meta name="theme-color" content="#FFFFFF">
 <title>สั่งซื้อหินก่อสร้าง | W PAT CO.,LTD.</title>
 <link rel="icon" href="assets/logo-wpat-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -62,7 +62,12 @@
       'button.wp-btn-success{background:var(--ok)}button.wp-btn-line{background:#06C755}button.wp-btn-line:hover{background:#05B34C}' +
       'button.wp-x{background:#F1F5F9}button.wp-tab{background:#fff}button.wp-tab.active{background:var(--navy)}' +
       '@media (min-width:768px){nav.wp-tabbar.ix-mobile{display:none}body.wp-has-tabbar{padding-bottom:0}}' +
-      '.ix-nav-on{background:rgba(255,255,255,.16)}' +
+      '.ix-nav-on{background:var(--navy-50);font-weight:600}' +
+      '.ix-hero{background:#fff;border:1px solid var(--line);border-radius:1.5rem;padding:2rem 1.25rem;text-align:center}' +
+      '.ix-hero h1{font-size:clamp(1.7rem,6vw,2.6rem);line-height:1.15;font-weight:600;color:var(--navy);margin:0}' +
+      '.ix-hero p{color:var(--muted);margin:.6rem 0 0}' +
+      '.ix-hero-btns{margin-top:1.4rem;display:flex;flex-wrap:wrap;gap:.6rem;justify-content:center}' +
+      '@media (min-width:768px){.ix-hero{padding:3.25rem 2rem}}' +
       '.ix-clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}' +
       '.ix-bubble{position:absolute;top:3px;left:50%;margin-left:7px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#EAB338;color:#071833;font-size:.7rem;font-weight:700;line-height:18px;text-align:center}' +
       '.ix-qty{display:inline-flex;align-items:center;border:1px solid #CBD5E1;border-radius:.7rem;overflow:hidden;background:#fff}' +
@@ -75,6 +80,15 @@
       '.ix-card:hover{box-shadow:0 10px 26px rgba(11,35,74,.13);transform:translateY(-2px)}' +
       '.ix-thumb{height:150px;background:#E8EEF7;position:relative;overflow:hidden}' +
       '.ix-thumb img{width:100%;height:100%;object-fit:cover;display:block}' +
+      'html .ix-thumb-btn{display:block;width:100%;height:100%;border:0;padding:0;background:transparent;cursor:zoom-in}' +
+      '.ix-thumb-btn:focus-visible,.ix-scale:focus-visible{outline:3px solid rgba(234,179,56,.75);outline-offset:-3px}' +
+      'html .ix-scale{display:block;width:100%;border:0;border-bottom:1px solid var(--line);background:#fff;padding:.45rem .7rem .35rem;text-align:left;cursor:zoom-in;font:inherit;color:inherit}' +
+      '.ix-scale svg{display:block;width:100%;height:auto}' +
+      '.ix-scale-cap{display:flex;justify-content:space-between;gap:.5rem;font-size:.8rem;color:#475569;margin-top:.15rem}' +
+      '.ix-scale-cap b{color:#0B234A;font-weight:600}' +
+      '.ix-zoom-img{border-radius:1rem;overflow:hidden;background:#E8EEF7;max-height:56vh}' +
+      '.ix-zoom-img img{display:block;width:100%;max-height:56vh;object-fit:contain;background:#0f172a}' +
+      '.ix-zoom-img svg{aspect-ratio:320/150}' +
       '.ix-sku{position:absolute;left:.7rem;top:.7rem;background:rgba(7,24,51,.82);color:#fff;font-family:Prompt,sans-serif;font-size:.75rem;font-weight:600;padding:.12rem .55rem;border-radius:999px;letter-spacing:.03em}' +
       '.ix-how{display:flex;flex-direction:column;align-items:center;gap:.35rem;padding:.7rem .2rem;border-radius:1rem;border:1px solid #E2E8F0;background:#fff;cursor:pointer;font-family:Prompt,sans-serif;color:#64748B;min-height:84px;transition:all .15s}' +
       'button.ix-how{background:#fff}button.ix-how.on{background:#0B234A}' +
@@ -85,6 +99,10 @@
       '@media (min-width:640px){.ix-how-t{font-size:.88rem}}' +
       '.ix-how-ico{width:52px;height:52px;border-radius:14px;background:#EEF3FA;color:#0B234A;display:flex;align-items:center;justify-content:center;flex:none}' +
       '.ix-how-ico .wp-icon{width:28px;height:28px}' +
+      '.ix-how-pay{display:flex;flex-wrap:wrap;gap:.4rem;margin:.45rem 0 .15rem}' +
+      '.ix-how-pay{flex-direction:column;align-items:flex-start}.ix-how-pay span{display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem .4rem;padding:.3rem .7rem;border-radius:.75rem;background:#F8FAFC;border:1px solid #E2E8F0;line-height:1.3}' +
+      '.ix-how-pay b{font-family:Prompt,sans-serif;font-weight:500;font-size:.86rem;color:#0B234A}' +
+      '.ix-how-pay small{font-size:.74rem;color:#64748B}' +
       '.ix-glass{display:flex;align-items:center;gap:.7rem;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);border-radius:1rem;padding:.7rem .9rem}' +
       '.ix-glass .wp-icon{width:24px;height:24px;color:#EAB338}' +
       /* กล่องรหัสติดตาม + ปุ่มคัดลอกรหัส (ขนาดตัวอักษรย่อตามความกว้างจอ ให้รหัสกับปุ่มอยู่บรรทัดเดียวบนมือถือ) */
@@ -415,11 +433,13 @@
   }
   /* ---- วิธีชำระเงิน ----
      ON_PICKUP = จ่ายที่โรงโม่เมื่อรับหิน (หลังชั่งน้ำหนัก คิดตามน้ำหนักจริง) | BEFORE = โอนก่อนเข้ารับหิน
+     DEPOSIT   = โอนมัดจำก่อน (แนบสลิปหลังแอดมินยืนยัน) ส่วนที่เหลือจ่ายที่โรงโม่ตามน้ำหนักจริง
      ACCOUNT   = ตัดจากเงินฝาก/เครดิต (เฉพาะสมาชิกที่ร้านเปิดบัญชีให้) */
   var PAY_KEY = 'wpat_pay_terms';
   function payOptions() {
     var out = [];
     if (boot && boot.flags && boot.flags.pay_on_pickup && !isDelivery()) out.push('ON_PICKUP');
+    if (boot && boot.flags && boot.flags.deposit && !isDelivery()) out.push('DEPOSIT');
     out.push('BEFORE');
     if (member && member.account && member.account.enabled) out.push('ACCOUNT');
     return out;
@@ -434,14 +454,21 @@
   }
   /** วิธีชำระที่ใช้ได้จริงตอนนี้ (เช่น เปลี่ยนเป็นร้านจัดส่ง จะจ่ายที่โรงโม่ไม่ได้) */
   function payTerms() { return payOptions().indexOf(form.payment_terms) >= 0 ? form.payment_terms : defaultTerms(); }
+  /** มัดจำโดยประมาณ = % ที่ร้านตั้งไว้ ปัดขึ้นเป็นหลักร้อย (แอดมินยืนยันยอดจริงอีกครั้ง) */
+  function depositOf(total) {
+    var pct = U.num(boot && boot.deposit_percent);
+    if (!(total > 0) || !(pct > 0)) return 0;
+    return Math.min(Math.ceil(round2(total * pct / 100) / 100) * 100, total);
+  }
   function renderPay() {
     var box = byId('ix-pay');
     if (!box) return;
     var cur = payTerms();
     form.payment_terms = cur;
     var text = {
-      ON_PICKUP: ['จ่ายที่โรงโม่เมื่อรับหิน', 'เงินสดหรือโอน หลังชั่งน้ำหนัก — คิดตามน้ำหนักที่ชั่งได้จริง'],
-      BEFORE: ['โอนก่อนเข้ารับหิน', 'แนบสลิปหลังแอดมินยืนยัน รับใบเสร็จก่อนเข้ารับ'],
+      ON_PICKUP: ['จ่ายที่โรงโม่เมื่อรับหิน', 'เงินสดหรือโอน หลังชั่งน้ำหนัก'],
+      DEPOSIT: ['โอนมัดจำก่อน', 'มัดจำ ' + U.qty(boot && boot.deposit_percent) + '% — ที่เหลือจ่ายที่โรงโม่'],
+      BEFORE: ['โอนเต็มจำนวนก่อนเข้ารับ', 'รับใบเสร็จก่อนเข้ารับหิน'],
       ACCOUNT: ['ตัดจากเงินฝาก / เครดิต', 'ยอดคงเหลือ ' + U.money(member && member.account ? member.account.balance : 0) + ' บาท — ตัดตามน้ำหนักจริงทุกเที่ยว']
     };
     box.innerHTML = '<div class="grid sm:grid-cols-2 gap-3" role="radiogroup" aria-label="วิธีชำระเงิน">' + payOptions().map(function (k) {
@@ -454,6 +481,7 @@
     var k = payTerms();
     if (k === 'ON_PICKUP') return 'แอดมินยืนยันแล้วเข้ารับหินได้เลย — <b>ชำระที่โรงโม่หลังชั่งน้ำหนัก</b> ตามน้ำหนักจริง (เงินสดหรือโอน)';
     if (k === 'ACCOUNT') return 'แอดมินยืนยันแล้วเข้ารับหินได้เลย — ค่าหิน<b>ตัดจากเงินฝาก/เครดิต</b>ของคุณตามน้ำหนักจริง';
+    if (k === 'DEPOSIT') return 'แอดมินยืนยันแล้ว <b>โอนมัดจำและแนบสลิป</b>ในหน้าติดตาม — ส่วนที่เหลือจ่ายที่โรงโม่หลังชั่งน้ำหนัก';
     return 'ยอดชำระจริงจะยืนยันโดยแอดมิน จากนั้นจึงโอนเงินและแนบสลิปในหน้าติดตามออเดอร์';
   }
 
@@ -706,6 +734,109 @@
     for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h * 16777619) >>> 0; }
     return h || 1;
   }
+  /**
+   * ขนาดเม็ดหินของสินค้า (มิลลิเมตร) อ่านจากช่อง "ขนาด" และชื่อสินค้า — คืน { min, max } หรือ null ถ้าอ่านไม่ออก
+   *   รองรับ: "10-20 มม." "19 มม." "5 ซม." "3/4 นิ้ว" "1 1/2 นิ้ว" "1-2 นิ้ว" และคำว่า ฝุ่น / คลุก / เกล็ด / ใหญ่ / ลิปแลป / เรียง
+   */
+  function stoneSize(p) {
+    var t = (String(p.size_spec || '') + ' ' + String(p.name || '')).replace(/[“”″]/g, '"');
+    var m;
+    function r(a, b) { a = Math.max(0, a); b = Math.max(a, b); return b > 0 && b <= 2000 ? { min: Math.round(a * 10) / 10, max: Math.round(b * 10) / 10 } : null; }
+    if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:-|–|ถึง)\s*(\d+(?:\.\d+)?)\s*(?:มม|mm)/i))) return r(+m[1], +m[2]);
+    if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:-|–|ถึง)\s*(\d+(?:\.\d+)?)\s*(?:ซม|cm)/i))) return r(+m[1] * 10, +m[2] * 10);
+    if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:มม|mm)/i))) return r(+m[1] * 0.6, +m[1]);
+    if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:ซม|cm)/i))) return r(+m[1] * 6, +m[1] * 10);
+    if ((m = t.match(/(\d+)\s+(\d+)\s*\/\s*(\d+)/)) && +m[3]) { var mx = (+m[1] + m[2] / m[3]) * 25.4; return r(mx * 0.6, mx); }
+    if ((m = t.match(/(\d+)\s*\/\s*(\d+)/)) && +m[2]) { var fr = m[1] / m[2] * 25.4; return r(fr * 0.55, fr); }
+    if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:-|–|ถึง)\s*(\d+(?:\.\d+)?)\s*(?:นิ้ว|")/))) return r(+m[1] * 25.4, +m[2] * 25.4);
+    if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:นิ้ว|")/))) return r(+m[1] * 25.4 * 0.6, +m[1] * 25.4);
+    if (/ฝุ่น/.test(t)) return { min: 0, max: 5 };
+    if (/เกล็ด/.test(t)) return { min: 5, max: 10 };
+    if (/คลุก/.test(t)) return { min: 0, max: 40 };
+    if (/(ใหญ่|ลิปแลป|เรียง)/.test(t)) return { min: 150, max: 300 };
+    return null;
+  }
+  function sizeText(sz) {
+    function f(v) { return v >= 100 ? U.qty(Math.round(v / 10)) + ' ซม.' : U.qty(Math.round(v)) + ' มม.'; }
+    if (!sz) return '';
+    if (sz.min <= 0) return 'ไม่เกิน ' + f(sz.max);
+    if (sz.max >= 100) return U.qty(Math.round(sz.min / 10)) + '–' + f(sz.max);
+    return U.qty(Math.round(sz.min)) + '–' + f(sz.max);
+  }
+  /**
+   * สเกลวัดขนาดหิน (SVG): เม็ดหินขนาดเล็กสุด–ใหญ่สุดของชนิดนี้ วางบนไม้บรรทัด เทียบของที่คุ้นตา
+   *   หินเล็ก เทียบเหรียญ 10 บาท (26 มม.) | หินก้อนใหญ่ เทียบขวดน้ำ 600 มล. (สูงประมาณ 23 ซม.) — ทุกชิ้นในภาพใช้มาตราส่วนเดียวกัน
+   */
+  function scaleSvg(p) {
+    var sz = stoneSize(p);
+    if (!sz) return '';
+    var useBottle = sz.max > 110;
+    var span = [150, 200, 300, 500, 1000, 1500].filter(function (v) { return v >= Math.max(150, sz.max * 5); })[0] || 1500;   // ความยาวไม้บรรทัด (มม.) — เลือกให้แถบไม่สูงเกิน
+    var W = 320, pad = 8, k = (W - pad * 2) / span;                                   // k = พิกเซลต่อมิลลิเมตร
+    var top = Math.max(sz.max, useBottle ? 230 : 26) * k, H = Math.round(top + 26), base = H - 18;
+    var seed = hashStr(p.product_id || p.name);
+    function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
+    function stone(cx, d, fill) {
+      var n = 7, rot = rnd() * 3, pts = [], rr = d * k / 2;
+      for (var i = 0; i < n; i++) {
+        var a = rot + i / n * Math.PI * 2, q = rr * (0.8 + rnd() * 0.22);
+        pts.push((cx + Math.cos(a) * q).toFixed(1) + ',' + (base - rr + Math.sin(a) * q * 0.86).toFixed(1));
+      }
+      return '<polygon points="' + pts.join(' ') + '" fill="' + fill + '" stroke="#334155" stroke-opacity=".35" stroke-width=".7"/>';
+    }
+    var out = '', x = pad, step = span <= 150 ? 10 : span <= 300 ? 50 : 100, minor = step === 10 ? 10 : step / 5;
+    // ของเทียบขนาด
+    if (!useBottle) {
+      var cr = 13 * k;
+      out += '<circle cx="' + (x + cr).toFixed(1) + '" cy="' + (base - cr).toFixed(1) + '" r="' + cr.toFixed(1) + '" fill="#E7C766" stroke="#A8862A" stroke-width="1"/>' +
+        '<circle cx="' + (x + cr).toFixed(1) + '" cy="' + (base - cr).toFixed(1) + '" r="' + (cr * 0.66).toFixed(1) + '" fill="#D9DEE5" stroke="#A8862A" stroke-width=".6"/>' +
+        (cr > 9 ? '<text x="' + (x + cr).toFixed(1) + '" y="' + (base - cr + cr * 0.24).toFixed(1) + '" text-anchor="middle" font-size="' + (cr * 0.7).toFixed(1) + '" font-weight="700" fill="#64748B" font-family="Prompt,sans-serif">10</text>' : '');
+      x += cr * 2 + 14;
+    } else {
+      var bw = 65 * k, bh = 230 * k;
+      out += '<rect x="' + (x + bw * 0.3).toFixed(1) + '" y="' + (base - bh).toFixed(1) + '" width="' + (bw * 0.4).toFixed(1) + '" height="' + (bh * 0.1).toFixed(1) + '" rx="1.5" fill="#60A5FA"/>' +
+        '<rect x="' + x.toFixed(1) + '" y="' + (base - bh * 0.84).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + (bh * 0.84).toFixed(1) + '" rx="' + (bw * 0.22).toFixed(1) + '" fill="#DBEAFE" stroke="#60A5FA" stroke-width="1"/>';
+      x += bw + 16;
+    }
+    // เม็ดหิน: เล็กสุด → ใหญ่สุด (หินฝุ่น/หินคลุกเริ่มจากเม็ดเล็กมาก)
+    var fills = ['#94A3B8', '#7C8BA1', '#64748B'];
+    var sizes = sz.min <= 0 ? [Math.max(sz.max * 0.12, 1), sz.max * 0.5, sz.max] : (sz.max / sz.min > 1.25 ? [sz.min, (sz.min + sz.max) / 2, sz.max] : [sz.max]);
+    sizes.forEach(function (d, i) {
+      var w = d * k;
+      if (x + w > W - pad) return;
+      out += stone(x + w / 2, d, fills[i % 3]);
+      x += w + 10;
+    });
+    // ไม้บรรทัด
+    var ruler = '<line x1="' + pad + '" y1="' + base + '" x2="' + (W - pad) + '" y2="' + base + '" stroke="#0B234A" stroke-width="1.2"/>';
+    for (var mm = 0; mm <= span + 0.01; mm += minor) {
+      var major = mm % step === 0, tx = pad + mm * k;
+      ruler += '<line x1="' + tx.toFixed(1) + '" y1="' + base + '" x2="' + tx.toFixed(1) + '" y2="' + (base + (major ? 5 : 3)) + '" stroke="#0B234A" stroke-width="' + (major ? 1 : 0.6) + '"/>';
+      if (major && (step !== 10 || mm % 20 === 0)) ruler += '<text x="' + tx.toFixed(1) + '" y="' + (base + 15) + '" text-anchor="middle" font-size="9" fill="#475569" font-family="Sarabun,sans-serif">' + (mm / 10) + '</text>';
+    }
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc('สเกลขนาดเม็ดหิน ' + sizeText(sz)) + '">' + out + ruler +
+      '<text x="' + (W - pad) + '" y="' + (base - 4) + '" text-anchor="end" font-size="9" fill="#64748B" font-family="Sarabun,sans-serif">ซม.</text></svg>';
+  }
+  function scaleHtml(p) {
+    var sz = stoneSize(p), svg = scaleSvg(p);
+    if (!svg) return '';
+    return svg + '<div class="ix-scale-cap"><span>ขนาด <b>' + esc(sizeText(sz)) + '</b></span><span>เทียบ' + (sz.max > 110 ? 'ขวดน้ำ 600 มล.' : 'เหรียญ 10 บาท') + '</span></div>';
+  }
+  /** ดูภาพหินขนาดใหญ่ + สเกล */
+  function openStone(id) {
+    var p = prodById[id];
+    if (!p) return;
+    var real = p.image_url && /^(https:\/\/|data:image\/)/.test(p.image_url);
+    U.modal({
+      title: p.name, size: 'lg',
+      html: '<div class="ix-zoom-img">' + (real ? '<img src="' + esc(p.image_url) + '" alt="' + esc(p.name) + '">' : stoneArt(p)) + '</div>' +
+        (real ? '' : '<div class="wp-muted text-xs mt-1">ภาพประกอบ (ยังไม่มีรูปถ่ายจริงของสินค้านี้)</div>') +
+        (scaleHtml(p) ? '<div class="mt-3">' + scaleHtml(p) + '</div>' : '') +
+        (p.size_spec ? '<div class="mt-3"><span class="wp-muted">ขนาด:</span> ' + esc(p.size_spec) + '</div>' : '') +
+        (p.description ? '<p class="wp-muted mt-1 mb-0">' + esc(p.description) + '</p>' : '')
+    });
+  }
+
   /** ภาพประกอบกองหิน (SVG) ขนาดเม็ดหินตามชนิดสินค้า — ใช้เมื่อยังไม่มีรูปจริง */
   function stoneArt(p) {
     var name = String(p.name || '');
@@ -801,7 +932,9 @@
         '<span class="wp-muted">บาท/' + esc(p.unit) + '</span></div>' + (vatNote() ? '<div class="wp-muted text-xs">' + esc(vatNote()) + '</div>' : '')
       : '<div class="font-display font-medium text-lg text-slate-500">สอบถามราคา</div>';
     return '<article class="wp-card ix-card' + (it ? ' on' : '') + '" data-card="' + id + '">' +
-      '<div class="ix-thumb">' + thumb + (p.sku ? '<span class="ix-sku">' + esc(p.sku) + '</span>' : '') + '</div>' +
+      '<div class="ix-thumb"><button type="button" class="ix-thumb-btn" data-act="zoom" data-id="' + id + '" aria-label="' + esc('ดูภาพ ' + p.name + ' ขนาดใหญ่') + '">' + thumb + '</button>' +
+      (p.sku ? '<span class="ix-sku">' + esc(p.sku) + '</span>' : '') + '</div>' +
+      (scaleHtml(p) ? '<button type="button" class="ix-scale" data-act="zoom" data-id="' + id + '" aria-label="' + esc('ดูสเกลขนาด ' + p.name) + '">' + scaleHtml(p) + '</button>' : '') +
       '<div class="p-4 flex flex-col gap-2 flex-1">' +
       '<div class="flex items-start justify-between gap-2"><h3 class="font-display font-semibold text-lg text-[#0B234A] leading-snug">' + esc(p.name) + '</h3>' +
       (p.category ? '<span class="wp-badge wp-badge-slate">' + esc(p.category) + '</span>' : '') + '</div>' +
@@ -852,32 +985,43 @@
   }
 
   var HOW = [
-    { s: 'เลือกหิน', t: 'เลือกหิน & นัดวันเข้ารับ', icon: 'cart', d: 'เลือกชนิดและปริมาณหิน กรอกทะเบียนรถ แล้วเลือกวันและช่วงเวลาที่จะเข้ารับที่โรงโม่ ไม่ต้องสมัครสมาชิกก็สั่งได้ ระบบจะออกรหัสติดตาม (WP-...) ให้ทันที' },
-    { s: 'ยืนยัน', t: 'แอดมินยืนยันออเดอร์', icon: 'check', d: 'แอดมินตรวจสอบคิวและยืนยันยอดชำระ คุณดูความคืบหน้าได้จากลิงก์ติดตาม และหากผูก LINE ไว้ ระบบจะแจ้งเตือนให้อัตโนมัติทุกขั้นตอน' },
-    { s: 'ชำระเงิน', t: 'โอนเงิน & แนบสลิป', icon: 'upload', d: 'โอนเงินตามยอดและเลขบัญชีที่แสดงในหน้าติดตามออเดอร์ แล้วอัปโหลดรูปสลิปในหน้าเดียวกันได้เลย' },
-    { s: 'รับเอกสาร', t: 'รับใบเสร็จ + ใบสั่งของ และแชร์ให้คนขับ', icon: 'doc', d: 'เมื่อแอดมินยืนยันรับเงิน ระบบออกใบเสร็จรับเงินและใบสั่งของให้อัตโนมัติ กดแชร์ลิงก์บัตรคิวรับหิน ให้คนขับรถทาง LINE ได้ในคลิกเดียว' },
-    { s: 'รับหิน', t: 'รถเข้ารับหินที่โรงโม่', icon: 'truck', d: 'คนขับแสดง QR บัตรคิวที่หน้าโรงโม่ ตักหินและชั่งน้ำหนัก เมื่อปล่อยรถระบบจะแจ้งผลพร้อมรูปใบชั่งน้ำหนักให้คุณทันที' }
+    { s: 'เลือกหิน', t: 'เลือกหิน นัดวันเข้ารับ', icon: 'cart', d: 'ใส่จำนวน ทะเบียนรถ และวันที่จะเข้ารับ ไม่ต้องสมัครสมาชิก' },
+    { s: 'ยืนยัน', t: 'แอดมินยืนยันออเดอร์', icon: 'check', d: 'ดูความคืบหน้าได้จากลิงก์ติดตาม' },
+    { s: 'ชำระเงิน', t: 'ชำระเงิน เลือกได้ 3 แบบ', icon: 'money', pay: true, d: 'ถ้าโอน แนบสลิปในหน้าติดตามออเดอร์' },
+    { s: 'บัตรคิว', t: 'รับบัตรคิว ส่งให้คนขับ', icon: 'qr', d: 'แชร์ลิงก์บัตรคิวให้คนขับทาง LINE' },
+    { s: 'รับหิน', t: 'รถเข้ารับหินที่โรงโม่', icon: 'truck', d: 'แสดง QR ตักหิน ชั่งน้ำหนัก แล้วจ่ายส่วนที่เหลือตามน้ำหนักจริง' }
   ];
+  /** วิธีชำระเงินที่ร้านเปิดให้เลือก (แสดงในขั้น "ชำระเงิน" ของหน้าแรก) */
+  function howPayChips() {
+    var f = (boot && boot.flags) || {};
+    var list = [];
+    if (f.pay_on_pickup) list.push(['จ่ายที่โรงโม่', 'หลังชั่งน้ำหนัก']);
+    if (f.deposit) list.push(['โอนมัดจำ ' + U.qty(boot.deposit_percent) + '%', 'ที่เหลือจ่ายที่โรงโม่']);
+    list.push(['โอนเต็มจำนวน', 'ก่อนเข้ารับ']);
+    return '<div class="ix-how-pay">' + list.map(function (x) {
+      return '<span><b>' + esc(x[0]) + '</b><small>' + esc(x[1]) + '</small></span>';
+    }).join('') + '</div>';
+  }
 
   function renderHow() {
     var box = byId('ix-how');
     if (!box) return;
     var cur = HOW[st.how] || HOW[0];
-    box.innerHTML = '<h2 class="wp-section-title"><span class="wp-gold-bar"></span>ขั้นตอนการสั่งซื้อ</h2>' +
-      '<p class="wp-muted mt-1 mb-0">แตะแต่ละขั้นเพื่อดูรายละเอียด</p>' +
+    box.innerHTML = '<h2 class="wp-section-title">สั่งอย่างไร</h2>' +
       '<div class="mt-4 grid grid-cols-5 gap-2 md:gap-3">' + HOW.map(function (s, i) {
         var on = i === st.how;
         return '<button type="button" class="ix-how' + (on ? ' on' : '') + '" data-act="how" data-i="' + i + '" aria-pressed="' + on + '">' +
           '<span class="ix-how-n">' + (i + 1) + '</span><span class="ix-how-t">' + esc(s.s) + '</span></button>';
       }).join('') + '</div>' +
-      '<div class="wp-card wp-card-pad mt-3 flex gap-4 items-start" style="border-left:5px solid #EAB338" aria-live="polite">' +
-      '<div class="ix-how-ico">' + U.icon(cur.icon) + '</div><div class="min-w-0">' +
-      '<div class="font-display font-semibold text-[#0B234A]">ขั้นที่ ' + (st.how + 1) + ' — ' + esc(cur.t) + '</div>' +
-      '<p class="mt-1 mb-0">' + esc(cur.d) + '</p>' +
+      '<div class="wp-card wp-card-pad mt-3 flex gap-4 items-center" aria-live="polite">' +
+      '<div class="ix-how-ico">' + U.icon(cur.icon) + '</div><div class="min-w-0 flex-1">' +
+      '<div class="font-display font-semibold text-[#0B234A]">' + esc(cur.t) + '</div>' +
+      (cur.pay ? howPayChips() : '') +
+      '<p class="mt-1 mb-0 wp-muted">' + esc(cur.d) + '</p></div>' +
       (st.how < HOW.length - 1
-        ? '<button type="button" class="wp-btn wp-btn-ghost wp-btn-sm mt-2" data-act="how" data-i="' + (st.how + 1) + '">ขั้นถัดไป ' + U.icon('chevron') + '</button>'
-        : '<a href="#order" class="wp-btn wp-btn-gold wp-btn-sm mt-2">เริ่มสั่งซื้อเลย</a>') +
-      '</div></div>';
+        ? '<button type="button" class="wp-navbtn" data-act="how" data-i="' + (st.how + 1) + '" aria-label="ขั้นถัดไป" title="ขั้นถัดไป">' + U.icon('chevron') + '</button>'
+        : '<a href="#order" class="wp-btn wp-btn-gold wp-btn-sm">สั่งซื้อ</a>') +
+      '</div>';
   }
 
   function quarriesHtml() {
@@ -914,26 +1058,19 @@
 
   function renderHome(v) {
     var c = boot.company || {};
-    var feats = [['cart', 'ไม่ต้องสมัครสมาชิกก็สั่งได้'], ['search', 'ติดตามทุกขั้นตอนในลิงก์เดียว'], ['qr', 'บัตรคิวดิจิทัลให้คนขับ']];
     v.innerHTML =
-      '<section class="rounded-3xl overflow-hidden text-white shadow-lg" style="background:linear-gradient(135deg,#071833,#0B234A 55%,#12356B)">' +
-      '<div class="p-6 md:p-10 grid md:grid-cols-5 gap-6 items-center"><div class="md:col-span-3">' +
-      '<span class="wp-badge wp-badge-gold">' + esc(c.name_th || CFG.COMPANY_NAME_TH || 'W PAT CO.,LTD.') + '</span>' +
-      '<h1 class="font-display font-semibold mt-3" style="font-size:clamp(1.6rem,4.6vw,2.5rem);line-height:1.2">สั่งหินก่อสร้างออนไลน์<br>' +
-      '<span style="color:#EAB338">จองคิวรถ • แนบสลิป • ติดตามได้ทุกขั้น</span></h1>' +
-      '<p class="mt-3 mb-0 text-slate-200" style="max-width:36rem">เลือกชนิดหิน นัดวันเวลาเข้ารับที่โรงโม่ รับใบเสร็จและบัตรคิวสำหรับคนขับรถ ครบจบในลิงก์เดียว</p>' +
-      '<div class="mt-5 flex flex-wrap gap-3">' +
+      '<section class="ix-hero">' +
+      '<h1 class="font-display">สั่งหินออนไลน์</h1>' +
+      '<p>เลือกหิน · นัดวันรับ · ติดตามได้ในลิงก์เดียว</p>' +
+      '<div class="ix-hero-btns">' +
       '<a href="#order" class="wp-btn wp-btn-gold wp-btn-lg">' + U.icon('cart') + 'สั่งซื้อหิน</a>' +
-      '<a href="#track" class="wp-btn wp-btn-lg" style="background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.38)">' + U.icon('search') + 'ติดตามออเดอร์</a>' +
-      '</div></div>' +
-      '<div class="md:col-span-2 flex flex-col gap-3">' + feats.map(function (f) {
-        return '<div class="ix-glass">' + U.icon(f[0]) + '<span>' + f[1] + '</span></div>';
-      }).join('') + '</div></div></section>' +
+      '<a href="#track" class="wp-btn wp-btn-outline wp-btn-lg">' + U.icon('search') + 'ติดตามออเดอร์</a>' +
+      '</div></section>' +
 
       '<section class="mt-8" id="catalog">' +
       '<div class="flex flex-col md:flex-row md:items-end md:justify-between gap-3">' +
-      '<div><h2 class="wp-section-title"><span class="wp-gold-bar"></span>แคตตาล็อกหินก่อสร้าง</h2>' +
-      '<p class="wp-muted mt-1 mb-0">' + esc(vatNote() || 'ราคาต่อหน่วยล่าสุด') + (member ? ' • ราคาสำหรับบัญชีสมาชิกของคุณ' : '') + '</p></div>' +
+      '<div><h2 class="wp-section-title">เลือกหิน</h2>' +
+      '<p class="wp-muted mt-1 mb-0 text-sm">' + esc(vatNote() || 'ราคาต่อหน่วยล่าสุด') + (member ? ' • ราคาสมาชิก' : '') + '</p></div>' +
       '<div class="relative md:w-72"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">' + U.icon('search') + '</span>' +
       '<input class="wp-input" style="padding-left:2.5rem" type="search" data-search placeholder="ค้นหาชนิดหิน เช่น 3/4, หินคลุก" aria-label="ค้นหาสินค้า" value="' + esc(st.q) + '"></div>' +
       '</div>' +
@@ -989,7 +1126,7 @@
     var hasOther = q && boot.products.some(function (p) { return p.quarry_id !== q; });
     box.innerHTML = (cart.length
       ? '<div class="flex flex-col divide-y divide-slate-200">' + cart.map(cartRow).join('') + '</div>'
-      : '<div class="wp-alert wp-alert-info mt-1">ยังไม่ได้เลือกหิน — แตะเลือกจากแคตตาล็อกด้านล่างได้เลย เลือกได้หลายรายการพร้อมกัน</div>') +
+      : '<div class="wp-muted mt-1">ยังไม่ได้เลือกหิน</div>') +
       '<div id="ix-pick"></div>' +
       '<div class="wp-help mt-2">' + (hasOther ? 'ออเดอร์เดียวรับหินได้จากโรงโม่เดียว — สินค้าจากโรงโม่อื่นกรุณาสั่งแยกออเดอร์ • ' : '') +
       '<a class="underline" href="#home">ดูแคตตาล็อกแบบเต็ม</a></div>';
@@ -1046,7 +1183,6 @@
     var body = '';
     if (open) {
       body = '<div class="ix-pick-body" id="ix-pick-body">' +
-        '<div class="wp-help mb-2" style="margin-top:0">แตะที่หินเพื่อเลือก เลือกได้หลายรายการพร้อมกัน แล้วกดปุ่มเพิ่มด้านล่าง</div>' +
         '<div class="ix-pick-grid">' + opts.map(function (p) {
           return pickTile(p, !!st.pick[p.product_id] && (!q || p.quarry_id === q), !!q && p.quarry_id !== q);
         }).join('') + '</div>' +
@@ -1084,6 +1220,9 @@
       '</div><hr class="my-3 border-slate-200">' +
       '<div class="flex justify-between items-baseline gap-3"><span class="font-display font-medium">ยอดรวมโดยประมาณ</span>' +
       '<span class="font-display font-semibold text-2xl text-[#0B234A] num">' + U.money(t.total) + ' <span class="text-base font-normal">บาท</span></span></div>' +
+      (payTerms() === 'DEPOSIT' && t.total > 0
+        ? '<div class="mt-2 flex flex-col gap-1 text-sm">' + row('โอนมัดจำก่อน (' + U.qty(boot.deposit_percent) + '%)', U.money(depositOf(t.total)), true) +
+          row('จ่ายที่โรงโม่ โดยประมาณ', U.money(round2(t.total - depositOf(t.total)))) + '</div>' : '') +
       (quarry ? '<div class="mt-3 text-sm inline-flex items-start gap-1 wp-muted">' + U.icon('map') + '<span>' + (isDelivery() ? 'ต้นทาง: ' : 'รับที่: ') + esc(quarry.name) + '</span></div>' : '') +
       '<div class="wp-alert wp-alert-info mt-3 text-sm">' + payNote() + '</div>' +
       '<button class="wp-btn wp-btn-gold wp-btn-lg wp-btn-block mt-4" data-submit' + (cart.length ? '' : ' disabled') + '>' + U.icon('check') + 'ยืนยันสั่งซื้อ</button>';
@@ -1919,7 +2058,8 @@
         : 'ทะเบียนรถ: ' + String(form.truck_plate).trim() + (askAdmin ? '\nเที่ยวรถ: ให้แอดมินช่วยจัด' : '')) +
       '\nนัด: วัน' + U.thaiDayName(form.scheduled_date) + 'ที่ ' + U.thaiDate(form.scheduled_date) + ' เวลา ' + form.scheduled_time_slot + ' น.' +
       '\nยอดรวมโดยประมาณ: ' + U.money(t.total) + ' บาท' +
-      '\nชำระเงิน: ' + ({ ON_PICKUP: 'จ่ายที่โรงโม่เมื่อรับหิน (ตามน้ำหนักจริง)', ACCOUNT: 'ตัดจากเงินฝาก/เครดิต', BEFORE: 'โอนก่อนเข้ารับหิน' })[payTerms()];
+      '\nชำระเงิน: ' + ({ ON_PICKUP: 'จ่ายที่โรงโม่เมื่อรับหิน (ตามน้ำหนักจริง)', ACCOUNT: 'ตัดจากเงินฝาก/เครดิต', BEFORE: 'โอนเต็มจำนวนก่อนเข้ารับหิน',
+        DEPOSIT: 'โอนมัดจำก่อน ประมาณ ' + U.money(depositOf(t.total)) + ' บาท — ที่เหลือจ่ายที่โรงโม่' })[payTerms()];
     U.confirm({ title: 'ยืนยันสั่งซื้อ', message: msg, okText: 'ยืนยันสั่งซื้อ' }).then(function (yes) {
       if (!yes) return;
       var payload = {
@@ -1991,7 +2131,11 @@
       '<div class="mt-3">ยอดรวมโดยประมาณ <b class="num">' + U.money(r.total_amount) + '</b> บาท' +
       (r.trip_count > 1 ? ' • แบ่งรับ <b class="num">' + esc(r.trip_count) + '</b> เที่ยว' : '') + '</div>' +
       '<div class="wp-alert wp-alert-info mt-4 text-left"><b>ขั้นตอนต่อไป</b><ol class="list-decimal pl-5 mt-1 mb-0">' +
-      (r.payment_terms === 'ON_PICKUP'
+      (r.payment_terms === 'DEPOSIT'
+        ? '<li>รอแอดมินยืนยันออเดอร์และยอดมัดจำ' + (r.deposit_amount > 0 ? ' (ประมาณ <b class="num">' + U.money(r.deposit_amount) + '</b> บาท)' : '') + '</li>' +
+          '<li><b>โอนมัดจำ</b>แล้วแนบสลิปในหน้าติดตามออเดอร์</li><li>ได้ใบสั่งของ → แชร์ลิงก์บัตรคิวให้คนขับรถ</li>' +
+          '<li>จ่ายส่วนที่เหลือที่โรงโม่หลังชั่งน้ำหนัก ตามน้ำหนักจริง</li>'
+        : r.payment_terms === 'ON_PICKUP'
         ? '<li>รอแอดมินตรวจสอบและยืนยันคำสั่งซื้อ</li><li>ได้ใบสั่งของ → แชร์ลิงก์บัตรคิวให้คนขับรถ</li>' +
           '<li><b>ชำระเงินที่โรงโม่หลังชั่งน้ำหนัก</b> ตามน้ำหนักจริง (เงินสดหรือโอน) แล้วรับใบเสร็จ</li>'
         : r.payment_terms === 'ACCOUNT'
@@ -2062,7 +2206,9 @@
         : (o.charged_amount - o.paid_amount > 1 && ['PICKUP_ISSUED', 'AT_QUARRY_LOADING', 'COMPLETED'].indexOf(o.order_status) >= 0
           ? ' <span class="wp-badge wp-badge-red">ค้างชำระ ' + U.money(o.charged_amount - o.paid_amount) + '</span>'
           : (o.payment_terms === 'ON_PICKUP' && ['PICKUP_ISSUED', 'AT_QUARRY_LOADING'].indexOf(o.order_status) >= 0 && !(o.paid_amount > 0)
-            ? ' <span class="wp-badge wp-badge-gold">จ่ายที่โรงโม่</span>' : ''))) + '</div>' +
+            ? ' <span class="wp-badge wp-badge-gold">จ่ายที่โรงโม่</span>'
+            : (o.payment_terms === 'DEPOSIT' && ['CONFIRMED', 'SLIP_UPLOADED', 'PICKUP_ISSUED', 'AT_QUARRY_LOADING'].indexOf(o.order_status) >= 0
+              ? ' <span class="wp-badge wp-badge-gold">' + (o.paid_amount > 0 ? 'มัดจำแล้ว ' + U.money(o.paid_amount) : 'รอโอนมัดจำ') + '</span>' : '')))) + '</div>' +
       (o.documents && o.documents.length ? '<div class="flex flex-wrap gap-2">' + U.docButtons(o.documents) + '</div>' : '') +
       '<div class="flex flex-wrap gap-2 pt-1 mt-auto">' +
       '<a class="wp-btn wp-btn-primary wp-btn-sm" href="' + esc(trackHref(o.tracking_code)) + '">' + U.icon('search') + 'ดูสถานะ</a>' +
@@ -2387,6 +2533,9 @@
     var it, p, i;
     var q0;
     switch (act) {
+      case 'zoom':
+        openStone(id);
+        break;
       case 'add':
         addFromCard(id, false);
         break;
@@ -2844,7 +2993,7 @@
     var goTo = String(p.go || p._hash || '').toLowerCase();
     if (!target && ROUTES.indexOf(goTo) >= 0) target = goTo;
     if (location.search || target) {
-      try { history.replaceState(null, '', location.pathname + (target ? '#' + target : location.hash)); } catch (e) { /* ignore */ }
+      try { history.replaceState(history.state, '', location.pathname + (target ? '#' + target : location.hash)); } catch (e) { /* ignore */ }
     }
   }
 

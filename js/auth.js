@@ -69,8 +69,9 @@
       var demoHint = WPAPI.isDemo && opts.demoUser
         ? '<div class="wp-alert wp-alert-warn" style="margin-bottom:1rem">โหมดเดโม — ใช้บัญชี <b>' + WPUI.esc(opts.demoUser) + '</b> รหัสผ่าน <b>demo1234</b></div>' : '';
       container.innerHTML =
-        '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.25rem;background:linear-gradient(160deg,#071833,#0B234A 55%,#12356B)">' +
-        '<form class="wp-card" style="width:100%;max-width:400px;padding:1.6rem;border-top:5px solid #EAB338" autocomplete="on">' +
+        '<div style="position:relative;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.25rem;background:#F8FAFC">' +
+        '<div style="position:absolute;left:.6rem;top:.6rem">' + WPUI.navButtons('index.html') + '</div>' +
+        '<form class="wp-card" style="width:100%;max-width:400px;padding:1.6rem" autocomplete="on">' +
         '<div style="text-align:center;margin-bottom:1.1rem">' +
         '<img src="' + WPUI.esc(cfg.LOGO || 'assets/logo-wpat.png') + '" alt="W PAT CO.,LTD." style="width:92px;height:92px;object-fit:contain;margin:0 auto .4rem">' +
         '<h1 style="font-size:1.2rem;font-weight:600;color:#0B234A;margin:0">' + WPUI.esc(opts.title || 'เข้าสู่ระบบ') + '</h1>' +

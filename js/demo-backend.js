@@ -617,14 +617,15 @@ SCHEMA['Orders'] = {
     'tax_branch', 'price_tier',
     'tax_buyer_type',    // ผู้ซื้อบนใบกำกับภาษี: COMPANY = นิติบุคคล/ผู้ประกอบการจด VAT, PERSON = บุคคลธรรมดา, ว่าง = ใบกำกับภาษีอย่างย่อ
     'trips_json', 'trip_count',    // แผนเที่ยวรถ (ออเดอร์เดียวหลายคัน/หลายเที่ยว) — ว่าง = เที่ยวเดียวทั้งออเดอร์ (ดู TripService.gs)
-    'payment_terms', 'paid_amount', 'charged_amount'],   // เงื่อนไขการชำระ + เงินที่รับแล้ว + ค่าหินตามน้ำหนักจริงของเที่ยวที่ชั่งแล้ว (ดู MoneyService.gs)
+    'payment_terms', 'paid_amount', 'charged_amount',
+    'deposit_amount'],   // มัดจำที่ต้องโอนก่อนปล่อยคิว (เฉพาะ payment_terms = DEPOSIT)   // เงื่อนไขการชำระ + เงินที่รับแล้ว + ค่าหินตามน้ำหนักจริงของเที่ยวที่ชั่งแล้ว (ดู MoneyService.gs)
   num: ['previous_order_count', 'subtotal', 'delivery_fee', 'discount', 'total_amount', 'vat_amount', 'price_tier', 'trip_count',
-    'paid_amount', 'charged_amount'],
+    'paid_amount', 'charged_amount', 'deposit_amount'],
   enums: {
     tax_buyer_type: ['COMPANY', 'PERSON'],
     is_repeat_customer: BOOL_,
     delivery_type: ['SELF_PICKUP', 'STORE_DELIVERY'],
-    payment_terms: ['BEFORE', 'ON_PICKUP', 'ACCOUNT'],
+    payment_terms: ['BEFORE', 'ON_PICKUP', 'DEPOSIT', 'ACCOUNT'],
     payment_status: ['UNPAID', 'AWAITING_PAYMENT', 'SLIP_UPLOADED', 'REJECTED', 'PARTIAL', 'PAID', 'ACCOUNT', 'CANCELLED'],
     order_status: ['DRAFT', 'SUBMITTED', 'CONFIRMED', 'SLIP_UPLOADED', 'PAID_RECEIPT', 'PICKUP_ISSUED',
       'AT_QUARRY_LOADING', 'OUT_FOR_DELIVERY', 'COMPLETED', 'CANCELLED'],
@@ -644,8 +645,9 @@ SCHEMA['Payments'] = {
   cols: ['payment_id', 'order_id', 'amount_paid', 'payment_method', 'transfer_datetime',
     'slip_drive_file_id', 'slip_drive_url', 'slip_hyperlink', 'verify_status', 'verified_by',
     'verified_at', 'reject_reason', 'created_at',
-    'pickup_id', 'source', 'note'],   // เงินที่เก็บหน้าโรงโม่ผูกกับเที่ยวรถ | source: SLIP = ลูกค้าแนบสลิป, ADMIN = แอดมินบันทึก, QUARRY = เก็บที่โรงโม่
-  num: ['amount_paid'],
+    'pickup_id', 'source', 'note',
+    'slip_ref', 'slip_bank', 'slip_read_amount', 'slip_read_time', 'slip_flags'],   // ผลการอ่านสลิปอัตโนมัติ (ดู SlipService.gs)   // เงินที่เก็บหน้าโรงโม่ผูกกับเที่ยวรถ | source: SLIP = ลูกค้าแนบสลิป, ADMIN = แอดมินบันทึก, QUARRY = เก็บที่โรงโม่
+  num: ['amount_paid', 'slip_read_amount'],
   formula: ['slip_hyperlink'],
   enums: { verify_status: ['PENDING', 'APPROVED', 'REJECTED'], payment_method: ['TRANSFER', 'CASH', 'CHEQUE', 'OTHER'] }
 };
@@ -669,8 +671,11 @@ SCHEMA['Quarry_Pickups'] = {
     'weight_in', 'weight_out',
     'trip_no', 'product_id', 'product_name', 'planned_qty', 'unit',   // 1 แถว = รถ 1 เที่ยว (เที่ยวเดียวทั้งออเดอร์: product_id ว่าง)
     // เงินของเที่ยวนี้: ค่าหินตามน้ำหนักจริง (รวม VAT) | pay_status: PAID / DUE = ต้องเก็บเงิน / ACCOUNT = ตัดเงินฝาก | เงินที่เก็บหน้าโรงโม่
-    'charge_qty', 'charge_amount', 'pay_status', 'pay_due', 'collected_amount', 'collected_method', 'collected_by', 'collected_at'],
-  num: ['weighbridge_weight', 'weight_in', 'weight_out', 'trip_no', 'planned_qty', 'charge_qty', 'charge_amount', 'pay_due', 'collected_amount'],
+    'charge_qty', 'charge_amount', 'pay_status', 'pay_due', 'collected_amount', 'collected_method', 'collected_by', 'collected_at',
+    // ตำแหน่งล่าสุดของรถ (คนขับกดอนุญาตแชร์เองจากบัตรคิว) — เก็บเฉพาะจุดล่าสุด ไม่เก็บเส้นทาง ลบเมื่อรถเข้าโรงโม่
+    'loc_lat', 'loc_lng', 'loc_acc', 'loc_at', 'loc_consent_at'],
+  num: ['weighbridge_weight', 'weight_in', 'weight_out', 'trip_no', 'planned_qty', 'charge_qty', 'charge_amount', 'pay_due', 'collected_amount',
+    'loc_lat', 'loc_lng', 'loc_acc'],
   enums: { pickup_status: ['SCHEDULED', 'DRIVER_EN_ROUTE', 'AT_QUARRY', 'LOADING', 'OUT_FOR_DELIVERY', 'COMPLETED', 'CANCELLED'] }
 };
 
@@ -1594,6 +1599,7 @@ function buildRoutes_() {
     'pickup.get': r(PUB, function (p) { return OrderSvc.viewPickupCard(Auth.verifyDriverPass(p.code, p.key), p.trip); }),
     'pickup.enRoute': r(PUB, function (p) { return apiPickupEvent_(p, 'ON_DRIVER_EN_ROUTE'); }),
     'pickup.arrive': r(PUB, function (p) { return apiPickupEvent_(p, 'ON_TRUCK_CHECKIN'); }),
+    'pickup.location': r(PUB, apiPickupLocation_),
     // ---- ยืนยันตัวตน ----
     'auth.staffLogin': r(PUB, function (p) { return Auth.staffLogin(p.username, p.password); }),
     'auth.memberLogin': r(PUB, function (p) { return Auth.memberLogin(p.phone, p.password); }),
@@ -1619,13 +1625,18 @@ function buildRoutes_() {
     'quarry.collect': r(QRY, apiQuarryCollect_),
     // ---- แอดมิน / ผู้บริหาร ----
     'admin.listOrders': r(ADM, function (p) { return OrderSvc.adminList(p); }),
+    'admin.board': r(ADM, function (p) { return OrderSvc.adminBoard(p); }),
     'admin.getOrder': r(ADM, function (p) { return OrderSvc.viewAdminFull(adminOrder_(p.order_id)); }),
     'admin.confirmOrder': r(ADM, function (p, s) { return adminFire_('ON_ADMIN_CONFIRM', p, s, { adjust: p.adjust || {}, note: p.note }); }),
     'admin.approvePayment': r(ADM, function (p, s) { return adminFire_('ON_PAYMENT_APPROVED', p, s, { payment_method: p.payment_method, amount: p.amount, note: p.note }); }),
     // บันทึกรับเงิน 1 ก้อน (เงินสด/โอน/เช็ค) ของออเดอร์ที่ยังมียอดค้าง — ไม่ผูกกับสลิปที่รอตรวจ
     'admin.recordPayment': r(ADM, function (p, s) {
       if (!(num_(p.amount) > 0)) fail_('BAD_INPUT', 'กรุณากรอกจำนวนเงินที่รับ');
-      return adminFire_('ON_PAYMENT_APPROVED', p, s, { manual: true, amount: p.amount, payment_method: p.payment_method, pay_note: p.note, note: str_(p.note, 200) });
+      var method = ['CASH', 'CHEQUE', 'TRANSFER', 'OTHER'].indexOf(p.payment_method) >= 0 ? p.payment_method : 'CASH';
+      return adminFire_('ON_PAYMENT_APPROVED', p, s, {
+        manual: true, amount: p.amount, payment_method: p.payment_method, pay_note: p.note, note: str_(p.note, 200),
+        evidence: paymentEvidence_(adminOrder_(p.order_id), p, method, s.user_id)   // แนบหลักฐานได้ (ไม่บังคับ)
+      });
     }),
     'admin.setPaymentTerms': r(ADM, apiAdminSetPaymentTerms_),
     'admin.accountSave': r(SUP, apiAdminAccountSave_),
@@ -1699,9 +1710,11 @@ function apiBootstrap_(p, session) {
     },
     flags: {
       store_delivery: delivery, loyalty_points: Settings.flag('ENABLE_LOYALTY_POINTS'), guest_recall: guestRecallEnabled_(), abbr_tax_invoice: abbrTaxInvoiceAllowed_(),
-      pay_on_pickup: Settings.flag('ALLOW_PAY_ON_PICKUP'), by_actual_weight: Money.byActual()
+      pay_on_pickup: Settings.flag('ALLOW_PAY_ON_PICKUP'), by_actual_weight: Money.byActual(),
+      deposit: Money.depositEnabled()
     },
-    default_payment_terms: Settings.get('DEFAULT_PAYMENT_TERMS', 'ON_PICKUP') === 'BEFORE' || !Settings.flag('ALLOW_PAY_ON_PICKUP') ? 'BEFORE' : 'ON_PICKUP',
+    deposit_percent: Money.depositEnabled() ? Money.depositPercent() : 0,
+    default_payment_terms: defaultPaymentTerms_(),
     vat: { mode: Settings.get('VAT_MODE', 'EXCLUSIVE').toUpperCase(), rate: Settings.num('VAT_RATE', 7) },
     products: products,
     quarries: Db.where(SHEET.QUARRIES, function (q) { return isTrue_(q.is_active); }).map(function (q) { return OrderSvc.quarryPublic(q); }),
@@ -1716,13 +1729,21 @@ function apiBootstrap_(p, session) {
   };
 }
 
+/** วิธีชำระเงินที่เลือกไว้ให้ในหน้าสั่งซื้อ (ตามค่าตั้ง และเฉพาะวิธีที่ร้านเปิดใช้) */
+function defaultPaymentTerms_() {
+  var d = Settings.get('DEFAULT_PAYMENT_TERMS', 'ON_PICKUP');
+  if (d === 'DEPOSIT' && Money.depositEnabled()) return 'DEPOSIT';
+  if (d !== 'BEFORE' && Settings.flag('ALLOW_PAY_ON_PICKUP')) return 'ON_PICKUP';
+  return 'BEFORE';
+}
+
 function apiUploadSlip_(p) {
   var order = OrderSvc.findByCode(p.code);
   if (Money.terms(order) === PAY_TERMS.ACCOUNT) fail_('INVALID_TRANSITION', 'ออเดอร์นี้ตัดจากเงินฝาก/เครดิต ไม่ต้องแนบสลิป');
   if (isReleased_(order.order_status) && Money.state(order).outstanding <= 0) fail_('INVALID_TRANSITION', 'ออเดอร์นี้ชำระครบแล้ว ไม่มียอดค้างชำระ');
   TriggerEngine.fire('ON_SLIP_UPLOADED', order.order_id, {
     actor: { role: 'CUSTOMER', id: order.phone },
-    image_base64: p.image_base64, mime: p.mime, amount: p.amount, transfer_datetime: p.transfer_datetime
+    image_base64: p.image_base64, mime: p.mime, amount: p.amount, transfer_datetime: p.transfer_datetime, slip_qr: str_(p.slip_qr, 200)
   });
   return OrderSvc.viewCustomer(Db.findOne(SHEET.ORDERS, 'order_id', order.order_id));
 }
@@ -1762,6 +1783,77 @@ function apiPickupEvent_(p, event) {
     actor: { role: 'CUSTOMER_DRIVER', id: card.truck_plate || 'driver' }, source: 'DRIVER', trip_no: card.trip_no
   });
   return OrderSvc.viewPickupCard(Db.findOne(SHEET.ORDERS, 'order_id', order.order_id), card.trip_no);
+}
+
+/* ----------------------------------------------------------------------------
+ * ตำแหน่งรถที่กำลังมารับหิน (คนขับกดอนุญาตเองในบัตรคิว)
+ *   - เก็บเฉพาะ "ตำแหน่งล่าสุด" ของเที่ยวนั้นใน Quarry_Pickups (ไม่เก็บเส้นทางย้อนหลัง)
+ *   - รับเฉพาะเที่ยวที่ยังไม่เข้าโรงโม่ | ลบทิ้งเมื่อรถเช็กอิน/ชั่งออก หรือคนขับกดหยุดแชร์ (p.stop)
+ *   - ผู้เห็น: แอดมินและเจ้าหน้าที่โรงโม่ของออเดอร์นั้น — ไม่ส่งให้ลูกค้าหรือ LINE
+ * -------------------------------------------------------------------------- */
+var LOC_FRESH_MIN = 45;       // ตำแหน่งเก่ากว่านี้ไม่แสดง
+var LOC_MIN_GAP_SEC = 20;     // รับตำแหน่งใหม่ถี่สุดทุกกี่วินาที (กันเขียนชีตถี่เกิน)
+
+function driverLocationEnabled_() { return isTrue_(Settings.get('ENABLE_DRIVER_LOCATION', 'TRUE')); }
+
+/** เติมคอลัมน์ที่ SCHEMA มีแต่ชีตยังไม่มี (ชีตที่สร้างไว้ก่อนเพิ่มฟีเจอร์) — ทำครั้งเดียวต่อชีต */
+function ensureSchemaCols_(name) {
+  var t = Db.table(name);
+  var missing = SCHEMA[name].cols.filter(function (c) { return t.headers.indexOf(c) < 0; });
+  if (!missing.length) return;
+  var sh = t.sheet, start = sh.getLastColumn();
+  if (sh.getMaxColumns() < start + missing.length) sh.insertColumnsAfter(sh.getMaxColumns(), start + missing.length - sh.getMaxColumns());
+  sh.getRange(1, start + 1, 1, missing.length).setValues([missing]);
+  Db.reset();
+}
+
+/** ระยะทางเส้นตรง (กม.) ระหว่างสองพิกัด */
+function distKm_(lat1, lng1, lat2, lng2) {
+  var rad = Math.PI / 180, dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
+  var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/** ตำแหน่งล่าสุดของรถเที่ยวนี้ (สำหรับแอดมิน/โรงโม่) — null ถ้าไม่ได้แชร์ / เข้าโรงโม่แล้ว / ข้อมูลเก่าเกินไป */
+function tripLocation_(row, quarry) {
+  if (!row || !row.loc_at || row.loc_lat === '' || row.loc_lat === undefined || row.loc_lng === '' || row.loc_lng === undefined) return null;
+  if (row.pickup_status !== 'SCHEDULED' && row.pickup_status !== 'DRIVER_EN_ROUTE') return null;
+  var at = parseDate_(row.loc_at);
+  var age = at ? Math.round((new Date().getTime() - at.getTime()) / 60000) : 9999;
+  if (age > LOC_FRESH_MIN || age < -5) return null;
+  var lat = num_(row.loc_lat), lng = num_(row.loc_lng);
+  var out = { lat: lat, lng: lng, accuracy_m: Math.round(num_(row.loc_acc)), at: row.loc_at, age_min: Math.max(age, 0), distance_km: '' };
+  if (quarry && quarry.lat !== '' && quarry.lng !== '' && quarry.lat !== undefined && quarry.lng !== undefined && (num_(quarry.lat) || num_(quarry.lng))) {
+    out.distance_km = Math.round(distKm_(lat, lng, num_(quarry.lat), num_(quarry.lng)) * 10) / 10;
+  }
+  return out;
+}
+
+function apiPickupLocation_(p) {
+  var order = Auth.verifyDriverPass(p.code, p.key);
+  var row = OrderSvc.cardTrip(order, p.trip).trip.row;
+  if (!row) fail_('INVALID_TRANSITION', 'ออเดอร์นี้ยังไม่ได้ปล่อยคิว');
+  if (isTrue_(p.stop)) {
+    Db.update(SHEET.PICKUPS, 'pickup_id', row.pickup_id, { loc_lat: '', loc_lng: '', loc_acc: '', loc_at: '', loc_consent_at: '' });
+    return { sharing: false };
+  }
+  if (!driverLocationEnabled_()) return { sharing: false, ended: true };
+  if (row.pickup_status !== 'SCHEDULED' && row.pickup_status !== 'DRIVER_EN_ROUTE') return { sharing: false, ended: true };   // เข้าโรงโม่แล้ว เลิกรับตำแหน่ง
+  var lat = Number(p.lat), lng = Number(p.lng), acc = Number(p.accuracy);
+  if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) fail_('BAD_INPUT', 'พิกัดไม่ถูกต้อง');
+  var last = row.loc_at ? parseDate_(row.loc_at) : null;
+  if (last && new Date().getTime() - last.getTime() < LOC_MIN_GAP_SEC * 1000) return { sharing: true, at: row.loc_at };
+  ensureSchemaCols_(SHEET.PICKUPS);
+  var now = nowStr_();
+  var patch = {
+    loc_lat: Math.round(lat * 1e5) / 1e5, loc_lng: Math.round(lng * 1e5) / 1e5,       // ทศนิยม 5 ตำแหน่ง ≈ 1 เมตร
+    loc_acc: isFinite(acc) && acc > 0 ? Math.min(Math.round(acc), 99999) : '', loc_at: now
+  };
+  if (!row.loc_consent_at) patch.loc_consent_at = now;                                   // เวลาที่คนขับกดอนุญาตครั้งแรกของเที่ยวนี้
+  Db.update(SHEET.PICKUPS, 'pickup_id', row.pickup_id, patch);
+  var quarry = Db.findOne(SHEET.QUARRIES, 'quarry_id', order.quarry_id);
+  var dist = quarry && (num_(quarry.lat) || num_(quarry.lng)) ? Math.round(distKm_(lat, lng, num_(quarry.lat), num_(quarry.lng)) * 10) / 10 : '';
+  return { sharing: true, at: now, distance_km: dist };
 }
 
 /* ============================================================================
@@ -1896,6 +1988,7 @@ function apiQuarryComplete_(p, s) {
 /**
  * ฝ่ายโรงโม่กด "รับเงินแล้ว" หลังชั่งหนัก (ลูกค้าจ่ายที่โรงโม่ หรือจ่ายส่วนต่างน้ำหนัก)
  *   p = { order_id, pickup_id, method: CASH | TRANSFER, amount }  — amount ไม่ระบุ = ยอดที่ต้องเก็บของเที่ยวนั้น
+ *       evidence_image_base64 (ไม่บังคับ) = หลักฐานรับเงิน: รูปสลิปของคนขับ / รูปเงินสด / ใบรับเงินที่เซ็นแล้ว | slip_qr = ข้อความ QR ในสลิป
  */
 function apiQuarryCollect_(p, s) {
   if (!Money.quarryCollects()) fail_('FEATURE_DISABLED', 'ร้านกำหนดให้แอดมินเป็นผู้บันทึกรับเงิน กรุณาแจ้งแอดมิน');
@@ -1907,15 +2000,20 @@ function apiQuarryCollect_(p, s) {
   if (amount > due + Money.tol()) fail_('BAD_INPUT', 'จำนวนเงินมากกว่ายอดที่ต้องเก็บของเที่ยวนี้ (' + money_(due) + ' บาท)');
   var method = p.method === 'TRANSFER' ? 'TRANSFER' : 'CASH';
   var snap = Trips.snapshot(order, row);
+  var evidence = paymentEvidence_(order, p, method, s.user_id);
+  var evDup = evidence && evidence.read ? SlipReader.duplicates(evidence.read.ref, order.order_id) : [];
   var result = TriggerEngine.fire('ON_PAYMENT_APPROVED', order.order_id, {
     actor: { role: ROLE.QUARRY_STAFF, id: s.user_id }, manual: true, amount: amount, payment_method: method,
-    pickup_id: row.pickup_id, source: 'QUARRY',
+    pickup_id: row.pickup_id, source: 'QUARRY', evidence: evidence,
     note: 'เก็บเงินหน้าโรงโม่ ' + money_(amount) + ' บาท (' + PAY_METHOD_LABEL[method] + ')' + (snap.label ? ' • ' + snap.label : '') + ' • ' + snap.truck_plate
   });
   var fresh = Db.findOne(SHEET.ORDERS, 'order_id', order.order_id);
   Notify.admins('โรงโม่รับเงินแล้ว ' + order.tracking_code, [
     'ลูกค้า: ' + (order.company_name || order.customer_name),
     'รับ ' + money_(amount) + ' บาท (' + PAY_METHOD_LABEL[method] + ')' + (snap.label ? ' • ' + snap.label : '') + ' • ทะเบียน ' + snap.truck_plate,
+    evidence ? '📎 แนบหลักฐานแล้ว' : 'ไม่ได้แนบหลักฐาน',
+    evidence && evidence.read ? slipReadLine_(evidence.read, amount) : '',
+    evDup.length ? '⚠️ สลิปนี้เคยแนบกับออเดอร์ ' + evDup.join(', ') + ' แล้ว' : '',
     method === 'TRANSFER' ? '→ เป็นเงินโอน กรุณาตรวจยอดเข้าบัญชี' : '',
     Money.state(fresh).due_now > 0 ? 'ยังค้างอีก ' + money_(Money.state(fresh).due_now) + ' บาท' : ''
   ], adminOrderUrl_(order), { badge: 'รับเงินหน้าโรงโม่', icon: '💵', button: 'เปิดออเดอร์นี้' });
@@ -2008,15 +2106,27 @@ function apiAdminSetPaymentTerms_(p, s) {
   }
   var member = order.member_id ? Db.findOne(SHEET.MEMBERS, 'member_id', order.member_id) : null;
   var terms = Money.assertTerms(p.payment_terms, order, member);
-  if (terms === Money.terms(order)) return { order: OrderSvc.viewAdminFull(order), released: false };
-  if (isReleased_(st) && terms === PAY_TERMS.BEFORE) fail_('INVALID_TRANSITION', 'ออเดอร์นี้ปล่อยคิวเข้าโรงโม่แล้ว เปลี่ยนเป็น "โอนก่อนเข้ารับหิน" ไม่ได้');
-  if (st === STATUS.SLIP_UPLOADED && terms !== PAY_TERMS.BEFORE) fail_('INVALID_TRANSITION', 'มีสลิปรอตรวจอยู่ กรุณายืนยันรับเงินหรือตีกลับสลิปก่อนเปลี่ยนเงื่อนไข');
+  var isDep = terms === PAY_TERMS.DEPOSIT;
+  var newDep = isDep && hasValue_(p.deposit_amount) && num_(p.deposit_amount) > 0 ? round2_(p.deposit_amount) : 0;   // แอดมินกำหนดยอดมัดจำเอง
+  if (terms === Money.terms(order) && !(newDep && !isReleased_(st) && newDep !== Money.deposit(order))) {
+    return { order: OrderSvc.viewAdminFull(order), released: false };
+  }
+  if (isReleased_(st) && (terms === PAY_TERMS.BEFORE || isDep)) fail_('INVALID_TRANSITION', 'ออเดอร์นี้ปล่อยคิวเข้าโรงโม่แล้ว เปลี่ยนเป็น "' + PAY_TERMS_LABEL[terms] + '" ไม่ได้');
+  if (st === STATUS.SLIP_UPLOADED && terms !== PAY_TERMS.BEFORE && !isDep) fail_('INVALID_TRANSITION', 'มีสลิปรอตรวจอยู่ กรุณายืนยันรับเงินหรือตีกลับสลิปก่อนเปลี่ยนเงื่อนไข');
   var actor = { role: s.role, id: s.user_id };
-  Db.update(SHEET.ORDERS, 'order_id', order.order_id, { payment_terms: terms, updated_at: nowStr_() });
+  var termPatch = { payment_terms: terms, updated_at: nowStr_() };
+  if (isDep) {
+    var depAmt = newDep || Money.depositDefault(order.total_amount);
+    if (!(depAmt > 0)) fail_('BAD_INPUT', 'กรุณาระบุยอดมัดจำ');
+    if (depAmt > num_(order.total_amount)) fail_('BAD_INPUT', 'มัดจำมากกว่ายอดรวมของออเดอร์');
+    ensureSchemaCols_(SHEET.ORDERS);
+    termPatch.deposit_amount = depAmt;
+  }
+  Db.update(SHEET.ORDERS, 'order_id', order.order_id, termPatch);
   var fresh = Db.findOne(SHEET.ORDERS, 'order_id', order.order_id);
-  TriggerEngine.log(fresh, 'ON_PAYMENT_TERMS_CHANGED', 'เปลี่ยนเงื่อนไขการชำระ → ' + PAY_TERMS_LABEL[terms], false, actor);
+  TriggerEngine.log(fresh, 'ON_PAYMENT_TERMS_CHANGED', 'เปลี่ยนเงื่อนไขการชำระ → ' + PAY_TERMS_LABEL[terms] + (isDep ? ' (มัดจำ ' + money_(termPatch.deposit_amount) + ' บาท)' : ''), false, actor);
   var result = null;
-  if (st === STATUS.CONFIRMED && terms !== PAY_TERMS.BEFORE) {
+  if (st === STATUS.CONFIRMED && Money.payLater(fresh)) {
     result = TriggerEngine.issueDocumentsAndRelease(fresh, actor);   // ปล่อยคิวเข้าโรงโม่
   } else if (isReleased_(st)) {
     Money.sync(order.order_id);
@@ -3646,7 +3756,28 @@ var Docs = {
           var tripTxt = pTrip ? (multi ? ' เที่ยวที่ ' + tripNo_(pTrip) + '/' + trips.length : '') + ' ทะเบียน ' + (pTrip.truck_plate || '-') : '';
           var pRows = [];
           var ta = pTrip && hasValue_(pTrip.charge_amount) ? Money.tripAmount(order, pTrip, items, true) : null;
-          if (ta && ta.product_name && Math.abs(ta.gross - got) <= Money.tol()) {
+          // เงินก้อนนี้เป็น "มัดจำ" หรือไม่: แบบมัดจำ และเงินที่รับก่อนหน้านี้ยังไม่ถึงยอดมัดจำ
+          var isDeposit = false;
+          if (Money.terms(order) === PAY_TERMS.DEPOSIT && !pr.pickup_id) {
+            var cumBefore = 0;
+            Db.where(SHEET.PAYMENTS, function (x) { return String(x.order_id) === String(order.order_id) && x.verify_status === 'APPROVED'; })
+              .some(function (x) { if (String(x.payment_id) === String(pr.payment_id)) return true; cumBefore += num_(x.amount_paid); return false; });
+            isDeposit = cumBefore < Money.deposit(order) - Money.tol();
+          }
+          // เก็บส่วนที่เหลือของเที่ยวหลังหักเงินที่จ่ายไว้ก่อน (มัดจำ/โอนล่วงหน้า): แสดงน้ำหนักจริง แล้วหักเงินที่ชำระแล้ว
+          var prepaidCut = ta && ta.product_name && got > 0 && got < ta.gross - Money.tol() && pTrip.pay_status === 'PAID' &&
+            Math.abs(num_(pTrip.collected_amount) - got) <= Money.tol();
+          if (prepaidCut) {
+            pRows.push('<tr><td class="c">1</td><td>' + escHtml_(ta.product_name + (ta.size_spec ? ' (' + ta.size_spec + ')' : '')) +
+              '<br><span class="small">น้ำหนักสุทธิที่ชั่งได้' + escHtml_(tripTxt) + '</span></td><td class="r">' + qty_(ta.qty) + ' ' + escHtml_(ta.unit) +
+              '</td><td class="r">' + money_(ta.unit_price) + '</td><td class="r">' + money_(ta.ex) + '</td></tr>');
+            if (ta.ex - ta.net > 0.005) {
+              pRows.push('<tr><td class="c"></td><td>ส่วนลด</td><td></td><td></td><td class="r">-' + money_(ta.ex - ta.net) + '</td></tr>');
+            }
+            pRows.push('<tr><td class="c"></td><td>หัก ' + (Money.terms(order) === PAY_TERMS.DEPOSIT ? 'เงินมัดจำ' : 'เงินที่ชำระไว้ก่อน') +
+              '<br><span class="small">ออกใบเสร็จแล้วเมื่อรับเงิน</span></td><td></td><td></td><td class="r">-' + money_(round2_(ta.net - sp.net)) + '</td></tr>');
+            d.TRUCK_PLATE = pTrip.truck_plate || d.TRUCK_PLATE;
+          } else if (ta && ta.product_name && Math.abs(ta.gross - got) <= Money.tol()) {
             pRows.push('<tr><td class="c">1</td><td>' + escHtml_(ta.product_name + (ta.size_spec ? ' (' + ta.size_spec + ')' : '')) +
               '<br><span class="small">น้ำหนักสุทธิที่ชั่งได้' + escHtml_(tripTxt) + '</span></td><td class="r">' + qty_(ta.qty) + ' ' + escHtml_(ta.unit) +
               '</td><td class="r">' + money_(ta.unit_price) + '</td><td class="r">' + money_(ta.ex) + '</td></tr>');
@@ -3656,7 +3787,7 @@ var Docs = {
             sp = { net: ta.net, vat: round2_(got - ta.net), mode: sp.mode, rate: sp.rate };
             d.TRUCK_PLATE = pTrip.truck_plate || d.TRUCK_PLATE;
           } else {
-            pRows.push('<tr><td class="c">1</td><td>ชำระค่าสินค้า ออเดอร์ ' + escHtml_(order.tracking_code) +
+            pRows.push('<tr><td class="c">1</td><td>' + (isDeposit ? 'เงินมัดจำค่าสินค้า' : 'ชำระค่าสินค้า') + ' ออเดอร์ ' + escHtml_(order.tracking_code) +
               '<br><span class="small">' + escHtml_(d.ITEMS_TEXT + tripTxt) + '</span></td><td class="r">1 รายการ</td><td class="r">' +
               money_(sp.net) + '</td><td class="r">' + money_(sp.net) + '</td></tr>');
           }
@@ -4323,6 +4454,8 @@ function setupRichMenu() {
  *  เงื่อนไขการชำระเงินของออเดอร์ (Orders.payment_terms)
  *    BEFORE    โอนก่อนเข้ารับหิน      — ชำระครบแล้วจึงปล่อยคิว (ขั้นตอนเดิม) ส่วนต่างน้ำหนักเก็บ/คืนภายหลัง
  *    ON_PICKUP จ่ายที่โรงโม่เมื่อรับหิน — แอดมินยืนยันแล้วปล่อยคิวทันที เก็บเงินหลังชั่งหนักตามน้ำหนักจริง (โอนล่วงหน้าบางส่วนได้)
+ *    DEPOSIT   โอนมัดจำก่อน           — ได้รับมัดจำครบ (Orders.deposit_amount) จึงปล่อยคิว จากนั้นทำงานเหมือน ON_PICKUP:
+ *                                        มัดจำถูกหักจากค่าหินของเที่ยวแรก ๆ ส่วนที่เหลือเก็บที่โรงโม่ตามน้ำหนักจริง
  *    ACCOUNT   ตัดจากเงินฝาก / เครดิต  — ลูกค้าที่วางเงินไว้เป็นก้อนแล้วทยอยรับ ระบบตัดยอดทุกเที่ยว ไม่ต้องเก็บเงินที่โรงโม่
  *
  *  ตัวเลขของออเดอร์ (คำนวณสดจากชีต ไม่เชื่อค่าที่ส่งมาจากหน้าเว็บ)
@@ -4333,10 +4466,11 @@ function setupRichMenu() {
  *  สถานะออเดอร์ (order_status) บอกเรื่อง "ของ" ส่วน payment_status บอกเรื่อง "เงิน" — แยกจากกัน
  */
 
-var PAY_TERMS = { BEFORE: 'BEFORE', ON_PICKUP: 'ON_PICKUP', ACCOUNT: 'ACCOUNT' };
+var PAY_TERMS = { BEFORE: 'BEFORE', ON_PICKUP: 'ON_PICKUP', DEPOSIT: 'DEPOSIT', ACCOUNT: 'ACCOUNT' };
 var PAY_TERMS_LABEL = {
   BEFORE: 'โอนก่อนเข้ารับหิน',
   ON_PICKUP: 'จ่ายที่โรงโม่เมื่อรับหิน',
+  DEPOSIT: 'โอนมัดจำก่อน ที่เหลือจ่ายที่โรงโม่',
   ACCOUNT: 'ตัดจากเงินฝาก / เครดิต'
 };
 var PAY_METHOD_LABEL = { CASH: 'เงินสด', TRANSFER: 'เงินโอน', CHEQUE: 'เช็ค', OTHER: 'อื่น ๆ' };
@@ -4370,8 +4504,36 @@ var Money = {
 
   terms: function (order) { return PAY_TERMS[String(order.payment_terms || '')] || PAY_TERMS.BEFORE; },
 
-  /** ปล่อยคิวได้โดยยังไม่ต้องชำระครบ */
-  payLater: function (order) { return this.terms(order) !== PAY_TERMS.BEFORE; },
+  /** ปล่อยคิวได้โดยยังไม่ต้องชำระครบ — แบบมัดจำ: ต้องได้รับมัดจำครบก่อน */
+  payLater: function (order) {
+    var t = this.terms(order);
+    if (t === PAY_TERMS.BEFORE) return false;
+    if (t !== PAY_TERMS.DEPOSIT || isReleased_(order.order_status)) return true;
+    return this.paidApproved(order.order_id) >= this.deposit(order) - this.tol();
+  },
+
+  /* ---- มัดจำ ---- */
+  depositPercent: function () { return Math.min(Math.max(Settings.num('DEPOSIT_PERCENT', 30), 0), 100); },
+  depositEnabled: function () { return isTrue_(Settings.get('ALLOW_DEPOSIT', 'TRUE')) && this.depositPercent() > 0; },
+  /** มัดจำตั้งต้น = % ของยอดโดยประมาณ ปัดขึ้นเป็นหลักร้อย (ไม่เกินยอดรวม) */
+  depositDefault: function (total) {
+    total = round2_(total);
+    if (!(total > 0)) return 0;
+    return Math.min(Math.ceil(round2_(total * this.depositPercent() / 100) / 100) * 100, total);
+  },
+  /** มัดจำของออเดอร์นี้ (0 ถ้าไม่ใช่แบบมัดจำ) — แอดมินกำหนดเองได้ตอนยืนยันออเดอร์ */
+  deposit: function (order) {
+    if (this.terms(order) !== PAY_TERMS.DEPOSIT) return 0;
+    var d = hasValue_(order.deposit_amount) ? num_(order.deposit_amount) : 0;
+    if (!(d > 0)) d = this.depositDefault(order.total_amount);
+    return Math.min(round2_(d), num_(order.total_amount));
+  },
+  paidApproved: function (orderId) {
+    var sum = 0;
+    Db.where(SHEET.PAYMENTS, function (p) { return String(p.order_id) === String(orderId) && p.verify_status === 'APPROVED'; })
+      .forEach(function (p) { sum += num_(p.amount_paid); });
+    return round2_(sum);
+  },
 
   byActual: function () { return isTrue_(Settings.get('CHARGE_BY_ACTUAL_WEIGHT', 'TRUE')); },
 
@@ -4384,8 +4546,8 @@ var Money = {
     if (terms === PAY_TERMS.ACCOUNT && !Account.enabled(member)) {
       fail_('BAD_INPUT', 'ลูกค้ารายนี้ยังไม่ได้เปิดบัญชีเงินฝาก/เครดิต (เปิดได้ที่หน้าลูกค้า CRM)');
     }
-    if (terms === PAY_TERMS.ON_PICKUP && order && order.delivery_type === DELIVERY.STORE_DELIVERY) {
-      fail_('BAD_INPUT', 'ออเดอร์ที่ร้านจัดส่งเองใช้ "จ่ายที่โรงโม่" ไม่ได้ กรุณาเลือกโอนก่อน หรือตัดจากเงินฝาก');
+    if ((terms === PAY_TERMS.ON_PICKUP || terms === PAY_TERMS.DEPOSIT) && order && order.delivery_type === DELIVERY.STORE_DELIVERY) {
+      fail_('BAD_INPUT', 'ออเดอร์ที่ร้านจัดส่งเองใช้ "จ่ายที่โรงโม่" หรือ "มัดจำ" ไม่ได้ กรุณาเลือกโอนก่อน หรือตัดจากเงินฝาก');
     }
     return terms;
   },
@@ -4452,7 +4614,13 @@ var Money = {
     var expected = rows.length ? round2_(charged + planned) : num_(order.total_amount);
     var accountPart = account + (terms === PAY_TERMS.ACCOUNT ? planned : 0);
     function clip(n) { n = round2_(n); return n > tol ? n : 0; }
+    // มัดจำ: ยอดที่ต้องโอนก่อนปล่อยคิว (ปล่อยคิวแล้ว = 0 ส่วนที่เหลือเก็บตามน้ำหนักจริง)
+    var deposit = this.deposit(order);
+    var depositDue = (terms === PAY_TERMS.DEPOSIT && !isReleased_(order.order_status)) ? clip(Math.min(deposit, expected) - paid) : 0;
+    var outstandingAll = clip(expected - accountPart - paid);
     return {
+      deposit: deposit, deposit_due: depositDue,
+      pay_now: depositDue > 0 ? depositDue : outstandingAll,   // ยอดที่ควรโอนตอนนี้
       terms: terms, tol: tol, paid: round2_(paid), pending: round2_(pending),
       charged: round2_(charged), cash_charged: round2_(cash), account_charged: round2_(account),
       expected: expected, ordered: num_(order.total_amount),
@@ -4510,6 +4678,7 @@ var Money = {
       by_actual: this.byActual(),
       ordered_total: st.ordered, expected_total: st.expected, charged: st.charged,
       paid: st.paid, pending: st.pending, due_now: st.due_now, outstanding: st.outstanding, overpaid: st.overpaid,
+      deposit: st.deposit, deposit_due: st.deposit_due, pay_now: st.pay_now,
       all_done: st.all_done
     };
   },
@@ -4519,8 +4688,9 @@ var Money = {
     st = st || this.state(order);
     if (st.terms === PAY_TERMS.ACCOUNT) return 'ลูกค้าเงินฝาก/เครดิต — ไม่ต้องเก็บเงินที่โรงโม่';
     if (st.outstanding <= 0 && st.paid > 0) return 'ชำระเงินแล้ว';
-    if (st.terms === PAY_TERMS.ON_PICKUP) {
-      return (st.paid > st.tol ? 'ชำระแล้วบางส่วน — เก็บส่วนที่เหลือ' : 'ยังไม่ชำระ — เก็บเงิน') + 'เมื่อรับหิน (คิดตามน้ำหนักจริง)';
+    if (st.terms === PAY_TERMS.DEPOSIT && st.deposit_due > 0) return 'รอโอนมัดจำ';
+    if (st.terms === PAY_TERMS.ON_PICKUP || st.terms === PAY_TERMS.DEPOSIT) {
+      return (st.paid > st.tol ? (st.terms === PAY_TERMS.DEPOSIT ? 'มัดจำแล้ว' : 'ชำระแล้วบางส่วน') + ' — เก็บส่วนที่เหลือ' : 'ยังไม่ชำระ — เก็บเงิน') + 'เมื่อรับหิน (คิดตามน้ำหนักจริง)';
     }
     return st.paid > st.tol ? 'ชำระแล้วบางส่วน' : 'รอชำระเงิน';
   },
@@ -4562,6 +4732,9 @@ var Money = {
       pay.label = pay.mode === 'ACCOUNT' ? 'ลูกค้าเงินฝาก/เครดิต — ไม่ต้องเก็บเงิน'
         : pay.mode === 'PAID' ? (pay.collected ? 'เก็บเงินแล้ว' : 'ชำระแล้ว')
           : (pay.weighed ? 'ต้องเก็บเงินจากคนขับ' : 'เก็บเงินเมื่อรับหิน');
+      // วิธีชำระของออเดอร์ (ไม่มีตัวเลข): โรงโม่รู้ว่าเป็น จ่ายที่โรงโม่ / มัดจำแล้ว / โอนเต็ม / เงินฝาก
+      pay.terms = st.terms;
+      pay.terms_label = st.terms === PAY_TERMS.DEPOSIT ? 'มัดจำแล้ว ที่เหลือจ่ายที่โรงโม่' : (st.terms === PAY_TERMS.BEFORE ? 'โอนก่อนเข้ารับหิน' : PAY_TERMS_LABEL[st.terms]);
       if (!showAmounts) { delete pay.est; delete pay.due; delete pay.collected; }
       out[t.trip_no] = pay;
     });
@@ -4990,8 +5163,8 @@ var Notify = {
       (Trips.count(order) > 1 ? 'เที่ยวรถ: ' : 'ทะเบียนรถ: ') + (Trips.truckText(order) || '-') + '\n' +
       'นัดรับ: ' + thaiDate_(order.scheduled_date) + ' ' + (order.scheduled_time_slot || '') + '\n' +
       'สถานที่: ' + (quarry.name || '-') + '\n' +
-      (isReleased_(order.order_status) && Money.terms(order) === PAY_TERMS.ON_PICKUP && Money.state(order).outstanding > 0
-        ? 'การชำระเงิน: จ่ายที่โรงโม่เมื่อรับหิน (คิดตามน้ำหนักจริง)\n' : '') + '\n' +
+      (isReleased_(order.order_status) && (Money.terms(order) === PAY_TERMS.ON_PICKUP || Money.terms(order) === PAY_TERMS.DEPOSIT) && Money.state(order).outstanding > 0
+        ? 'การชำระเงิน: จ่าย' + (Money.terms(order) === PAY_TERMS.DEPOSIT ? 'ส่วนที่เหลือ' : '') + 'ที่โรงโม่เมื่อรับหิน (คิดตามน้ำหนักจริง)\n' : '') + '\n' +
       'เปิดบัตรคิว + แผนที่นำทาง 👉 ' + Urls.pickup(order.tracking_code, order.driver_pass_key);
   },
 
@@ -5019,6 +5192,10 @@ var Notify = {
     var receiptBtn = docs.RECEIPT ? { label: 'เปิดใบเสร็จ PDF', uri: docs.RECEIPT.drive_pdf_url } : null;
     var pickupBtn = docs.PICKUP_ORDER ? { label: 'เปิดใบสั่งของ PDF', uri: docs.PICKUP_ORDER.drive_pdf_url } : null;
     var o;
+    // มัดจำที่ยังต้องโอนก่อนปล่อยคิว (0 = ไม่ใช่แบบมัดจำ หรือได้รับมัดจำแล้ว)
+    var depTerms = Money.terms(order) === PAY_TERMS.DEPOSIT;
+    var depDue = depTerms && !isReleased_(order.order_status) ? Money.state(order).deposit_due : 0;
+    var payRow = depDue > 0 ? ['มัดจำที่ต้องโอน', money_(depDue) + ' บาท', true] : ['ยอดชำระ', money_(order.total_amount) + ' บาท', true];
 
     if (kind === 'STATUS') {
       var map = {
@@ -5042,10 +5219,12 @@ var Notify = {
       case 'PAYMENT_REMINDER':
         o = {
           badge: kind === 'CONFIRMED' ? 'ยืนยันออเดอร์แล้ว' : 'เตือนชำระเงิน',
-          title: kind === 'CONFIRMED' ? 'ยืนยันออเดอร์ ' + code : 'รอชำระเงิน ออเดอร์ ' + code,
-          subtitle: 'กรุณาโอนเงินแล้วอัปโหลดสลิปเพื่อรับใบเสร็จและใบสั่งของ',
+          title: kind === 'CONFIRMED' ? 'ยืนยันออเดอร์ ' + code : (depDue > 0 ? 'รอโอนมัดจำ ออเดอร์ ' : 'รอชำระเงิน ออเดอร์ ') + code,
+          subtitle: depDue > 0 ? 'กรุณาโอนมัดจำแล้วอัปโหลดสลิปเพื่อรับใบสั่งของ — ส่วนที่เหลือชำระที่โรงโม่เมื่อรับหิน'
+            : 'กรุณาโอนเงินแล้วอัปโหลดสลิปเพื่อรับใบเสร็จและใบสั่งของ',
           rows: [
-            ['ยอดชำระ', money_(order.total_amount) + ' บาท', true],
+            payRow,
+            depDue > 0 ? ['ยอดรวมโดยประมาณ', money_(order.total_amount) + ' บาท'] : null,
             ['ธนาคาร', Settings.get('BANK_NAME', '')],
             ['เลขที่บัญชี', Settings.get('BANK_ACCOUNT_NO', ''), true],
             ['ชื่อบัญชี', Settings.get('BANK_ACCOUNT_NAME', '')],
@@ -5063,14 +5242,14 @@ var Notify = {
         o = {
           badge: 'รอตรวจสอบสลิป', title: 'ได้รับสลิปแล้ว ออเดอร์ ' + code,
           subtitle: 'แอดมินกำลังตรวจสอบยอดโอน เมื่อเรียบร้อยระบบจะส่งใบเสร็จและใบสั่งของให้ทันที',
-          rows: [['ยอดชำระ', money_(order.total_amount) + ' บาท', true]], buttons: [trackBtn]
+          rows: [payRow], buttons: [trackBtn]
         };
         break;
       case 'SLIP_REJECTED':
         o = {
           badge: 'สลิปไม่ผ่านการตรวจสอบ', title: 'กรุณาอัปโหลดสลิปใหม่ ออเดอร์ ' + code,
           subtitle: 'เหตุผล: ' + (extra.reason || 'ข้อมูลในสลิปไม่ตรงกับยอดชำระ'),
-          rows: [['ยอดชำระ', money_(order.total_amount) + ' บาท', true]],
+          rows: [payRow],
           buttons: [{ label: 'อัปโหลดสลิปใหม่', uri: track ? track + '#slip' : '', primary: true }, trackBtn]
         };
         break;
@@ -5092,15 +5271,19 @@ var Notify = {
       case 'RELEASED':
         // จ่ายที่โรงโม่ / ตัดเงินฝาก: ยืนยันแล้วเข้ารับหินได้เลย ยังไม่ต้องโอนเงิน
         var acct = Money.terms(order) === PAY_TERMS.ACCOUNT;
+        var depSt = depTerms ? Money.state(order) : null;   // มัดจำ: บอกยอดที่รับแล้วและยอดคงเหลือโดยประมาณ
         o = {
-          badge: 'ยืนยันออเดอร์แล้ว', title: 'พร้อมเข้ารับหิน ออเดอร์ ' + code,
+          badge: depSt ? 'ได้รับมัดจำแล้ว' : 'ยืนยันออเดอร์แล้ว', title: 'พร้อมเข้ารับหิน ออเดอร์ ' + code,
           subtitle: acct ? 'ค่าหินตัดจากเงินฝาก/เครดิตของคุณตามน้ำหนักที่ชั่งได้จริง — แชร์ลิงก์บัตรคิวให้คนขับรถได้เลย'
-            : 'ชำระเงินที่โรงโม่เมื่อรับหิน (เงินสดหรือโอน) คิดตามน้ำหนักที่ชั่งได้จริง — แชร์ลิงก์บัตรคิวให้คนขับรถได้เลย',
-          rows: [['รายการ', itemsTxt], ['นัดรับ', schedule], [truckKey, truckTxt], ['สถานที่รับ', quarry.name],
-            acct ? ['การชำระเงิน', 'ตัดจากเงินฝาก/เครดิต'] : ['ยอดโดยประมาณ', money_(order.total_amount) + ' บาท', true]],
+            : depSt ? 'ส่วนที่เหลือชำระที่โรงโม่เมื่อรับหิน (เงินสดหรือโอน) คิดตามน้ำหนักที่ชั่งได้จริง — แชร์ลิงก์บัตรคิวให้คนขับรถได้เลย'
+              : 'ชำระเงินที่โรงโม่เมื่อรับหิน (เงินสดหรือโอน) คิดตามน้ำหนักที่ชั่งได้จริง — แชร์ลิงก์บัตรคิวให้คนขับรถได้เลย',
+          rows: [['รายการ', itemsTxt], ['นัดรับ', schedule], [truckKey, truckTxt], ['สถานที่รับ', quarry.name]].concat(
+            acct ? [['การชำระเงิน', 'ตัดจากเงินฝาก/เครดิต']]
+              : depSt ? [['มัดจำที่รับแล้ว', money_(depSt.paid) + ' บาท'], ['คงเหลือโดยประมาณ', money_(depSt.outstanding) + ' บาท', true]]
+                : [['ยอดโดยประมาณ', money_(order.total_amount) + ' บาท', true]]),
           buttons: [
             shareBtn ? { label: shareBtn.label, uri: shareBtn.uri, primary: true } : null,
-            pickupBtn, trackBtn
+            depSt ? receiptBtn : null, pickupBtn, trackBtn
           ]
         };
         break;
@@ -5294,7 +5477,22 @@ function orderStatusLabel_(order, trips) {
   }
   // จ่ายที่โรงโม่ / ตัดเงินฝาก: ปล่อยคิวโดยยังไม่ออกใบเสร็จ → ห้ามบอกลูกค้าว่าออกใบเสร็จแล้ว
   if (order.order_status === STATUS.PICKUP_ISSUED && Money.payLater(order)) return 'ออกใบสั่งของแล้ว พร้อมรับหิน';
+  if (order.order_status === STATUS.CONFIRMED && Money.terms(order) === PAY_TERMS.DEPOSIT) return 'ยืนยันออเดอร์แล้ว รอโอนมัดจำ';
   return STATUS_LABEL[order.order_status] || order.order_status;
+}
+
+/** ขั้นของรถ 1 เที่ยวบนกระดานภาพรวมแอดมิน (ดู OrderSvc.adminBoard) */
+function boardStage_(order, trip) {
+  var s = order.order_status;
+  if (s === STATUS.CANCELLED) return 'CANCELLED';
+  if (s === STATUS.SUBMITTED) return 'NEW';
+  if (s === STATUS.CONFIRMED || s === STATUS.SLIP_UPLOADED || s === STATUS.PAID_RECEIPT) return 'PAYMENT';
+  if (!trip.row) return s === STATUS.COMPLETED || s === STATUS.OUT_FOR_DELIVERY ? 'DONE' : (s === STATUS.AT_QUARRY_LOADING ? 'LOADING' : 'READY');
+  if (TRIP_DONE.indexOf(trip.status) >= 0) return 'DONE';
+  if (trip.status === 'LOADING') return 'LOADING';
+  if (trip.status === 'AT_QUARRY') return 'ARRIVED';
+  if (trip.status === 'DRIVER_EN_ROUTE') return 'EN_ROUTE';
+  return 'READY';
 }
 
 var OrderSvc = {
@@ -5434,9 +5632,12 @@ var OrderSvc = {
      *   ตัดจากเงินฝาก/เครดิต ใช้ได้เฉพาะสมาชิกที่ล็อกอินและแอดมินเปิดบัญชีให้ (กันคนอื่นใช้เบอร์โทรสั่งในนามบัญชีของลูกค้า) */
     var payTerms = PAY_TERMS[String(p.payment_terms || '')] || PAY_TERMS.BEFORE;
     if (payTerms === PAY_TERMS.ON_PICKUP && !Settings.flag('ALLOW_PAY_ON_PICKUP')) fail_('FEATURE_DISABLED', 'ร้านยังไม่เปิดให้จ่ายที่โรงโม่ กรุณาเลือกโอนก่อนเข้ารับหิน');
-    if (payTerms === PAY_TERMS.ON_PICKUP && deliveryType === DELIVERY.STORE_DELIVERY) payTerms = PAY_TERMS.BEFORE;
+    if (payTerms === PAY_TERMS.DEPOSIT && !Money.depositEnabled()) fail_('FEATURE_DISABLED', 'ร้านยังไม่เปิดให้โอนมัดจำ กรุณาเลือกวิธีชำระเงินอื่น');
+    if ((payTerms === PAY_TERMS.ON_PICKUP || payTerms === PAY_TERMS.DEPOSIT) && deliveryType === DELIVERY.STORE_DELIVERY) payTerms = PAY_TERMS.BEFORE;
     if (payTerms === PAY_TERMS.ACCOUNT && !Account.enabled(member)) fail_('BAD_INPUT', 'บัญชีนี้ยังไม่ได้เปิดใช้เงินฝาก/เครดิต กรุณาเลือกวิธีชำระเงินอื่น หรือติดต่อแอดมิน');
     var totals = calcTotals_(subtotal, deliveryFee, 0);
+    var depositAmt = payTerms === PAY_TERMS.DEPOSIT ? Money.depositDefault(totals.total_amount) : '';
+    if (payTerms === PAY_TERMS.DEPOSIT) ensureSchemaCols_(SHEET.ORDERS);   // ชีตรุ่นก่อนมีมัดจำ: เติมคอลัมน์ deposit_amount
 
     var order = withLock_(function () {
       var code;
@@ -5459,7 +5660,7 @@ var OrderSvc = {
         vat_amount: totals.vat_amount, tax_branch: buyerType === 'COMPANY' ? (str_(p.tax_branch, 60) || 'สำนักงานใหญ่') : '',
         price_tier: tier, tax_buyer_type: buyerType,
         trips_json: tripPlan.length ? Trips.toPlanJson(tripPlan) : '', trip_count: tripPlan.length || 1,
-        payment_terms: payTerms, paid_amount: 0, charged_amount: 0
+        payment_terms: payTerms, paid_amount: 0, charged_amount: 0, deposit_amount: depositAmt
       });
       lines.forEach(function (ln) {
         ln.item_id = newId_('ITM');
@@ -5480,6 +5681,7 @@ var OrderSvc = {
       total_amount: totals.total_amount,
       trip_count: tripPlan.length || 1,
       payment_terms: payTerms,
+      deposit_amount: depositAmt === '' ? 0 : depositAmt,
       line_notified: !!lineId
     };
   },
@@ -5489,8 +5691,15 @@ var OrderSvc = {
    * ---------------------------------------------------------------------- */
   steps: function (order, hist) {
     var delivery = order.delivery_type === DELIVERY.STORE_DELIVERY;
-    var later = Money.payLater(order);   // จ่ายที่โรงโม่ / ตัดเงินฝาก: ยืนยันแล้วปล่อยคิวเลย ไม่มีขั้นแนบสลิป
-    var flow = later ? [
+    var dep = Money.terms(order) === PAY_TERMS.DEPOSIT;   // มัดจำ: มีขั้นโอนมัดจำก่อนปล่อยคิว
+    var later = !dep && Money.payLater(order);   // จ่ายที่โรงโม่ / ตัดเงินฝาก: ยืนยันแล้วปล่อยคิวเลย ไม่มีขั้นแนบสลิป
+    var flow = dep ? [
+      ['SUBMITTED', 'ส่งคำสั่งซื้อ'],
+      ['CONFIRMED', 'ยืนยันออเดอร์'],
+      ['SLIP_UPLOADED', 'โอนมัดจำ'],
+      ['PICKUP_ISSUED', 'ออกใบสั่งของ พร้อมรับหิน'],
+      ['AT_QUARRY_LOADING', 'รถเข้าโรงโม่ / ตักหิน']
+    ] : later ? [
       ['SUBMITTED', 'ส่งคำสั่งซื้อ'],
       ['CONFIRMED', 'ยืนยันออเดอร์'],
       ['PICKUP_ISSUED', 'ออกใบสั่งของ พร้อมรับหิน'],
@@ -5812,6 +6021,11 @@ var OrderSvc = {
       completed_at: pickup.released_at || pickup.completed_at || '',
       weighbridge_weight: pickup.weighbridge_weight === undefined ? '' : pickup.weighbridge_weight,
       pay: pays[trip.trip_no] || null,
+      // แชร์ตำแหน่ง: ขอได้เฉพาะเที่ยวที่ยังไม่เข้าโรงโม่ | sharing = เซิร์ฟเวอร์มีตำแหน่งของเที่ยวนี้อยู่
+      location: {
+        enabled: driverLocationEnabled_() && live && !!trip.row && (ps === 'SCHEDULED' || ps === 'DRIVER_EN_ROUTE'),
+        sharing: !!pickup.loc_at, at: pickup.loc_at || ''
+      },
       // เที่ยวรถ (ลิงก์เดียวใช้ได้ทุกเที่ยวของออเดอร์ — คนขับเลือกเที่ยว/คันของตัวเอง)
       trip_no: trip.trip_no,
       trip_count: trips.length,
@@ -5861,6 +6075,7 @@ var OrderSvc = {
       quarry_notes: pickup.quarry_notes || '',
       // เงินของเที่ยวนี้: ชำระแล้ว / ต้องเก็บจากคนขับ (มียอดเฉพาะเมื่อร้านให้โรงโม่เก็บเงิน) / ลูกค้าเงินฝาก ไม่ต้องเก็บ
       pay: pay || null,
+      loc: tripLocation_(pickup, Db.findOne(SHEET.QUARRIES, 'quarry_id', order.quarry_id)),   // ตำแหน่งรถที่กำลังมา (ถ้าคนขับแชร์)
       dispatch: doc ? { doc_number: doc.doc_number, url: doc.drive_pdf_url } : null
     };
   },
@@ -6011,6 +6226,75 @@ var OrderSvc = {
     };
   },
 
+  /**
+   * กระดานภาพรวมของแอดมิน (admin.html → ภาพรวม): 1 แถว = รถ 1 เที่ยว
+   *   f.from, f.to : 'yyyy-MM-dd' (ช่วงไม่เกิน 62 วัน) — คืนเที่ยวที่ "วันรับหิน" หรือ "วันที่สั่ง" อยู่ในช่วง
+   *   pickup_date  : วันที่รถออก/เข้าโรงโม่จริง ถ้ายังไม่เข้า = วันนัด
+   *                  เที่ยวที่เลยวันนัดแล้วรถยังไม่มา (ออเดอร์ยังไม่ปิด) ยกมาเป็นวันนี้ + is_late
+   *   stage        : NEW รอยืนยัน | PAYMENT รอชำระ/ตรวจสลิป | READY พร้อมรับ | EN_ROUTE กำลังมา
+   *                  | ARRIVED ถึงโรงโม่ | LOADING กำลังตัก | DONE รับหินแล้ว | CANCELLED
+   */
+  adminBoard: function (f) {
+    f = f || {};
+    var today = todayStr_();
+    var dateRe = /^\d{4}-\d{2}-\d{2}$/;
+    var from = dateRe.test(String(f.from || '')) ? String(f.from) : today;
+    var to = dateRe.test(String(f.to || '')) ? String(f.to) : from;
+    if (to < from) to = from;
+    if (to > addDaysStr_(from, 62)) to = addDaysStr_(from, 62);
+    function inRange(d) { return !!d && d >= from && d <= to; }
+    function day(v) { return String(v || '').substring(0, 10); }
+    var itemsBy = Db.groupBy(SHEET.ITEMS, 'order_id');
+    var quarryBy = Db.indexBy(SHEET.QUARRIES, 'quarry_id');
+    var out = [];
+    Db.all(SHEET.ORDERS).forEach(function (o) {
+      if (isTrue_(o.is_deleted) || o.order_status === STATUS.DRAFT) return;
+      var ordered = day(o.created_at), sched = day(o.scheduled_date);
+      var closed = o.order_status === STATUS.COMPLETED || o.order_status === STATUS.CANCELLED;
+      // ตัดออเดอร์ที่ไม่เกี่ยวกับช่วงนี้แน่ ๆ ก่อนอ่านเที่ยวรถ (ออเดอร์ที่ปิดแล้วและทั้งวันสั่ง/วันนัด/วันปิด อยู่นอกช่วง)
+      if (closed && !inRange(ordered) && !inRange(sched) && !inRange(day(o.updated_at))) return;
+      if (!closed && !inRange(ordered) && !inRange(sched) && !(sched && sched < today && inRange(today))) return;
+      var items = itemsBy[o.order_id] || [];
+      var trips = Trips.list(o);
+      var quarry = quarryBy[o.quarry_id];
+      var terms = Money.terms(o);
+      var unpaid = (terms !== PAY_TERMS.ACCOUNT && isReleased_(o.order_status) && num_(o.charged_amount) - num_(o.paid_amount) > 1)
+        ? round2_(num_(o.charged_amount) - num_(o.paid_amount)) : 0;
+      trips.forEach(function (t) {
+        var r = t.row || {};
+        var arrived = day(r.arrived_at), released = day(r.released_at || r.completed_at);
+        var pd = released || arrived || sched, late = false;
+        if (!released && !arrived && !closed && sched && sched < today) { late = true; pd = today; }
+        if (!inRange(pd) && !inRange(ordered)) return;
+        var ti = Trips.itemsOf(t, items);
+        var qty = 0;
+        ti.forEach(function (it) { qty += num_(it.quantity); });
+        out.push({
+          order_id: o.order_id, tracking_code: o.tracking_code, order_status: o.order_status,
+          trip_no: t.trip_no, trip_count: trips.length, stage: boardStage_(o, t),
+          customer: o.company_name || o.customer_name || '',
+          plate: t.truck_plate || o.truck_plate || '', driver_name: t.driver_name || (trips.length > 1 ? '' : (o.driver_name || '')),
+          product: ti.length === 1 ? ti[0].product_name : (ti.length ? 'หลายชนิด' : ''),
+          product_id: t.product_id || (items.length === 1 ? items[0].product_id : ''),
+          items_text: ti.map(function (it) { return it.product_name + ' ' + qty_(it.quantity) + ' ' + it.unit; }).join(', '),
+          qty: round2_(qty), unit: ti.length ? ti[0].unit : '',
+          net: hasValue_(r.weighbridge_weight) ? num_(r.weighbridge_weight) : '',
+          ordered_at: o.created_at, ordered_date: ordered, sched_date: sched, slot: o.scheduled_time_slot || '',
+          pickup_date: pd, is_late: late,
+          en_route_at: r.en_route_at || '', arrived_at: r.arrived_at || '', released_at: r.released_at || r.completed_at || '',
+          loc: tripLocation_(t.row, quarry),
+          terms: terms, payment_status: o.payment_status || '', unpaid_due: unpaid, total_amount: num_(o.total_amount),
+          quarry_id: o.quarry_id, quarry_name: quarry ? quarry.name : '', delivery_type: o.delivery_type
+        });
+      });
+    });
+    out.sort(function (a, b) {
+      return (String(a.pickup_date) + String(a.slot)).localeCompare(String(b.pickup_date) + String(b.slot)) ||
+        String(a.tracking_code).localeCompare(String(b.tracking_code)) || (a.trip_no - b.trip_no);
+    });
+    return { from: from, to: to, today: today, now: nowStr_(), trips: out.slice(0, 3000), total: out.length };
+  },
+
   viewAdminFull: function (order) {
     var maps = this.adminMaps();
     var self = this;
@@ -6038,6 +6322,8 @@ var OrderSvc = {
         return {
           payment_id: p.payment_id, amount_paid: num_(p.amount_paid), payment_method: p.payment_method,
           transfer_datetime: p.transfer_datetime, has_slip: !!p.slip_drive_file_id, slip_drive_url: p.slip_drive_url,
+          is_evidence: !!p.slip_drive_file_id && (p.source || 'SLIP') !== 'SLIP',   // หลักฐานที่ผู้รับเงินแนบ (ไม่ใช่สลิปที่ลูกค้าส่งเอง)
+          slip_check: SlipReader.check(p),
           verify_status: p.verify_status, verified_by: p.verified_by, verified_at: p.verified_at,
           reject_reason: p.reject_reason, created_at: p.created_at,
           source: p.source || '', note: p.note || '', trip_no: p.pickup_id ? (tripNoBy[String(p.pickup_id)] || '') : ''
@@ -6298,9 +6584,13 @@ function seedSettings_() {
     ['MAX_TRIPS_PER_ORDER', '30', 'ORDER', 'จำนวนเที่ยวรถสูงสุดต่อ 1 ออเดอร์ (เกินกว่านี้ให้แยกออเดอร์)'],
     ['ISSUE_INVOICE_ON_CONFIRM', 'TRUE', 'ORDER', 'TRUE = ออก PDF ใบแจ้งหนี้/วางบิล เมื่อแอดมินยืนยันออเดอร์'],
     ['ALLOW_ABBREVIATED_TAX_INVOICE', 'TRUE', 'ORDER', 'TRUE = ลูกค้าเลือกใบกำกับภาษีอย่างย่อได้ (ไม่ต้องกรอกชื่อ-ที่อยู่ผู้ซื้อ) | FALSE = ทุกออเดอร์ต้องเป็นใบกำกับภาษีเต็มรูป — ใบกำกับภาษีอย่างย่อออกได้เฉพาะกิจการค้าปลีก (มาตรา 86/6) ควรให้ผู้ทำบัญชียืนยัน'],
+    ['ENABLE_DRIVER_LOCATION', 'TRUE', 'ORDER', 'TRUE = บัตรคิวคนขับมีปุ่มขออนุญาตแชร์ตำแหน่งรถระหว่างเดินทางมาโรงโม่ (คนขับเลือกไม่แชร์ได้ และหยุดแชร์ได้ทุกเมื่อ) แอดมินและโรงโม่เห็นระยะทางของรถที่กำลังมา | FALSE = ไม่ขอตำแหน่ง'],
     ['ENABLE_GUEST_RECALL', 'TRUE', 'ORDER', 'TRUE = ลูกค้าที่ไม่ได้เป็นสมาชิกดึงข้อมูลและประวัติเดิมได้ด้วย เบอร์โทร + ทะเบียนรถที่เคยใช้ (หรือรหัสออเดอร์เดิม) | FALSE = ต้องสมัครสมาชิกเท่านั้น'],
     ['ALLOW_PAY_ON_PICKUP', 'TRUE', 'PAYMENT', 'TRUE = ลูกค้าเลือก "จ่ายที่โรงโม่เมื่อรับหิน" ได้ (ปล่อยคิวหลังแอดมินยืนยัน เก็บเงินหลังชั่งหนัก) | FALSE = ต้องโอนก่อนเข้ารับหินเท่านั้น (แอดมินยังเปลี่ยนให้รายออเดอร์ได้)'],
-    ['DEFAULT_PAYMENT_TERMS', 'ON_PICKUP', 'PAYMENT', 'วิธีชำระเงินที่เลือกไว้ให้ในหน้าสั่งซื้อ: ON_PICKUP = จ่ายที่โรงโม่เมื่อรับหิน | BEFORE = โอนก่อนเข้ารับหิน'],
+    ['SLIP_AUTO_READ', 'TRUE', 'PAYMENT', 'TRUE = อ่านยอดเงินและวันเวลาจากรูปสลิปอัตโนมัติ (OCR ของ Google Drive ในบัญชีร้าน) เพื่อช่วยกรอก — ไม่ใช่การยืนยันกับธนาคาร แอดมินยังต้องตรวจยอดเข้าบัญชี'],
+    ['ALLOW_DEPOSIT', 'TRUE', 'PAYMENT', 'TRUE = ลูกค้าเลือก "โอนมัดจำก่อน" ได้ (ได้รับมัดจำแล้วจึงปล่อยคิว ส่วนที่เหลือเก็บที่โรงโม่ตามน้ำหนักจริง)'],
+    ['DEPOSIT_PERCENT', '30', 'PAYMENT', 'มัดจำกี่ % ของยอดโดยประมาณ (ระบบปัดขึ้นเป็นหลักร้อย แอดมินแก้ยอดมัดจำของแต่ละออเดอร์ได้ตอนยืนยัน) | 0 = ปิดการมัดจำ'],
+    ['DEFAULT_PAYMENT_TERMS', 'ON_PICKUP', 'PAYMENT', 'วิธีชำระเงินที่เลือกไว้ให้ในหน้าสั่งซื้อ: DEPOSIT = โอนมัดจำก่อน | ON_PICKUP = จ่ายที่โรงโม่เมื่อรับหิน | BEFORE = โอนก่อนเข้ารับหิน'],
     ['CHARGE_BY_ACTUAL_WEIGHT', 'TRUE', 'PAYMENT', 'TRUE = คิดค่าหินตามน้ำหนักสุทธิที่ชั่งได้จริงของแต่ละเที่ยว (สั่ง 30 ตัน ชั่งได้ 31.2 คิด 31.2) | FALSE = คิดตามจำนวนที่สั่ง'],
     ['QUARRY_COLLECTS_PAYMENT', 'TRUE', 'PAYMENT', 'TRUE = หน้าโรงโม่แสดงยอดที่ต้องเก็บจากคนขับ และกด "รับเงินแล้ว" ได้ | FALSE = หน้าโรงโม่เห็นเพียงสถานะ ชำระแล้ว/ยังไม่ชำระ (ไม่เห็นตัวเลข) แอดมินเป็นผู้บันทึกรับเงิน'],
     ['PAYMENT_TOLERANCE_BAHT', '1', 'PAYMENT', 'ส่วนต่างไม่เกินกี่บาทให้ถือว่าชำระครบ (ปัดเศษ)'],
@@ -6511,6 +6801,263 @@ function healthCheck() {
 }
 
 
+/* ===================== gas/SlipService.gs ===================== */
+/**
+ * ============================================================================
+ *  SlipService.gs — อ่านข้อมูลจากสลิปโอนเงิน เพื่อช่วยกรอกและช่วยตรวจ
+ * ============================================================================
+ *  สิ่งที่ระบบทำได้เอง (ไม่ต้องพึ่งบริการภายนอก)
+ *    1) QR บนสลิป (mini QR ของธนาคารไทย) → ธนาคารผู้โอน + เลขอ้างอิงรายการ
+ *       หน้าเว็บอ่าน QR จากรูปแล้วส่งข้อความใน QR มาพร้อมรูป (p.slip_qr)
+ *    2) เลขอ้างอิงซ้ำกับสลิปที่เคยแนบ → เตือนแอดมินว่า "สลิปนี้เคยใช้แล้ว"
+ *    3) อ่านตัวอักษรในรูป (OCR ของ Google Drive ในบัญชีของร้านเอง) → ยอดเงิน วันเวลาโอน
+ *       และดูว่าเลขบัญชีผู้รับที่เห็นในสลิปเข้ากับบัญชีของร้านหรือไม่
+ *
+ *  สิ่งที่ระบบ "ไม่ได้" ทำ: ยืนยันกับธนาคารว่าเงินเข้าจริง — QR ในสลิปไม่มียอดเงิน และรูปสลิปปลอมแปลงได้
+ *  ผลการอ่านจึงเป็นตัวช่วยกรอก/ตัวเตือนเท่านั้น แอดมินยังต้องตรวจยอดเข้าบัญชีก่อนกดยืนยันรับเงิน
+ *  (ถ้าต้องการยืนยันกับธนาคารอัตโนมัติ ต้องต่อบริการตรวจสลิปที่เชื่อมกับธนาคาร ซึ่งมีค่าใช้จ่ายและต้องมีบัญชีผู้ใช้ของร้าน)
+ *
+ *  ค่าตั้ง SLIP_AUTO_READ = FALSE ปิดการอ่านตัวอักษร (ข้อ 3) — QR และการตรวจซ้ำยังทำงาน
+ *  ข้อความที่อ่านได้จากสลิปไม่ถูกเก็บ เก็บเฉพาะ ยอดเงิน เวลา ธนาคาร และเลขอ้างอิง
+ */
+
+var SLIP_BANKS = {
+  '002': 'กรุงเทพ', '004': 'กสิกรไทย', '006': 'กรุงไทย', '011': 'ทีทีบี', '014': 'ไทยพาณิชย์', '022': 'ซีไอเอ็มบี ไทย',
+  '024': 'ยูโอบี', '025': 'กรุงศรีอยุธยา', '030': 'ออมสิน', '033': 'อาคารสงเคราะห์', '034': 'ธ.ก.ส.', '067': 'ทิสโก้',
+  '069': 'เกียรตินาคินภัทร', '070': 'ไอซีบีซี (ไทย)', '071': 'ไทยเครดิต', '073': 'แลนด์ แอนด์ เฮ้าส์'
+};
+
+var SlipReader = {
+
+  /** ตัวอ่านตัวอักษรแทนที่ (ใช้ในโหมดเดโม/ชุดทดสอบ ซึ่งไม่มี Google Drive จริง) */
+  _ocrHook: null,
+
+  ocrEnabled: function () { return isTrue_(Settings.get('SLIP_AUTO_READ', 'TRUE')); },
+
+  /** แกะข้อมูลแบบ tag(2) + ความยาว(2) + ค่า — คืน null ถ้ารูปแบบไม่ถูก */
+  tlv_: function (s) {
+    var out = {}, i = 0;
+    s = String(s || '');
+    while (i < s.length) {
+      var tag = s.substr(i, 2), len = parseInt(s.substr(i + 2, 2), 10);
+      if (!/^\d{2}$/.test(tag) || isNaN(len) || i + 4 + len > s.length) return null;
+      out[tag] = s.substr(i + 4, len);
+      i += 4 + len;
+    }
+    return out;
+  },
+
+  /** ข้อความใน QR ของสลิป → { ref, bank_code, bank } | null ถ้าไม่ใช่ QR ของสลิปโอนเงิน */
+  parseQr: function (text) {
+    text = String(text || '').trim();
+    if (text.length < 30 || text.length > 200) return null;
+    var top = this.tlv_(text);
+    if (!top || !top['00']) return null;
+    var sub = this.tlv_(top['00']);
+    if (!sub || !/^\d{3}$/.test(sub['01'] || '') || !/^[A-Za-z0-9]{10,40}$/.test(sub['02'] || '')) return null;
+    return { ref: sub['02'], bank_code: sub['01'], bank: SLIP_BANKS[sub['01']] || ('ธนาคารรหัส ' + sub['01']) };
+  },
+
+  /** ข้อความที่อ่านได้จากรูปสลิป → { amount, time, account_match } (หาไม่เจอ = 0 / '' / null — ไม่เดา) */
+  parseText: function (text) {
+    var out = { amount: 0, time: '', account_match: null };
+    text = String(text || '').replace(/ /g, ' ').replace(/[๐-๙]/g, function (d) { return String('๐๑๒๓๔๕๖๗๘๙'.indexOf(d)); });
+    if (!text.trim()) return out;
+    var lines = text.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(function (l) { return l; });
+
+    // ---- ยอดเงิน: ตัวเลขทศนิยม 2 ตำแหน่งที่มีป้าย "จำนวน/ยอดเงิน/Amount" (ไม่นับค่าธรรมเนียมและยอดคงเหลือ) ----
+    var KEY = /(จำนวน|จํานวน|ยอดเงิน|ยอดโอน|ยอดชำระ|ยอดชําระ|amount|total)/i;
+    var BAD = /(ธรรมเนียม|fee|คงเหลือ|balance|available|ใช้ได้)/i;
+    var keyed = [], unit = [];
+    lines.forEach(function (line, i) {
+      var re = /(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?!\d)/g, m;
+      while ((m = re.exec(line))) {
+        var v = Number(m[1].replace(/,/g, '') + '.' + m[2]);
+        if (!(v > 0) || v > 50000000) continue;
+        var own = KEY.test(line) || BAD.test(line);
+        var label = own ? line : (lines[i - 1] || '');   // ป้ายอยู่บรรทัดเดียวกัน หรือบรรทัดก่อนหน้า
+        if (BAD.test(label)) continue;
+        if (KEY.test(label)) keyed.push(v);
+        else if (/^\s*(บาท|thb|baht)/i.test(line.slice(m.index + m[0].length))) unit.push(v);
+      }
+    });
+    out.amount = keyed.length ? keyed[0] : (unit.length === 1 ? unit[0] : 0);
+
+    // ---- วันเวลาโอน ----
+    var months = [
+      ['ม\\.?\\s?ค\\.?|มกราคม|jan[a-z]*'], ['ก\\.?\\s?พ\\.?|กุมภาพันธ์|feb[a-z]*'], ['มี\\.?\\s?ค\\.?|มีนาคม|mar[a-z]*'],
+      ['เม\\.?\\s?ย\\.?|เมษายน|apr[a-z]*'], ['พ\\.?\\s?ค\\.?|พฤษภาคม|may'], ['มิ\\.?\\s?ย\\.?|มิถุนายน|jun[a-z]*'],
+      ['ก\\.?\\s?ค\\.?|กรกฎาคม|jul[a-z]*'], ['ส\\.?\\s?ค\\.?|สิงหาคม|aug[a-z]*'], ['ก\\.?\\s?ย\\.?|กันยายน|sep[a-z]*'],
+      ['ต\\.?\\s?ค\\.?|ตุลาคม|oct[a-z]*'], ['พ\\.?\\s?ย\\.?|พฤศจิกายน|nov[a-z]*'], ['ธ\\.?\\s?ค\\.?|ธันวาคม|dec[a-z]*']
+    ];
+    var flat = lines.join(' \n ');
+    var best = null;
+    function consider(idx, end, d, mo, y) {
+      d = Number(d); mo = Number(mo); y = Number(y);
+      if (y < 100) y = y >= 43 ? 1957 + y : 2000 + y;   // 69 = พ.ศ. 2569 | 26 = ค.ศ. 2026
+      else if (y > 2400) y -= 543;
+      if (!(d >= 1 && d <= 31 && mo >= 1 && mo <= 12 && y >= 2015 && y <= 2100)) return;
+      if (!best || idx < best.idx) best = { idx: idx, end: end, d: d, mo: mo, y: y };
+    }
+    months.forEach(function (mm, i) {
+      var re = new RegExp('(\\d{1,2})\\s*(?:' + mm[0] + ')\\.?,?\\s*(\\d{4}|\\d{2})(?!\\d)', 'gi'), m;
+      while ((m = re.exec(flat))) consider(m.index, m.index + m[0].length, m[1], i + 1, m[2]);
+    });
+    var reNum = /(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4}|\d{2})(?!\d)/g, mn;
+    while ((mn = reNum.exec(flat))) consider(mn.index, mn.index + mn[0].length, mn[1], mn[2], mn[3]);
+    if (best) {
+      var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+      out.time = best.y + '-' + p2(best.mo) + '-' + p2(best.d);
+      var tm = flat.slice(best.end, best.end + 40).match(/(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*([AaPp])\.?[Mm])?/);
+      if (tm && Number(tm[1]) < 24 && Number(tm[2]) < 60) {
+        var hh = Number(tm[1]);
+        if (tm[3]) hh = hh % 12 + (/p/i.test(tm[3]) ? 12 : 0);   // 3:41 PM → 15:41
+        out.time += ' ' + p2(hh) + ':' + tm[2];
+      }
+    }
+
+    // ---- เลขบัญชีผู้รับ: สลิปปิดบางหลักไว้ (xxx-x-x1234-x) → เทียบเฉพาะหลักที่มองเห็นกับบัญชีของร้าน ----
+    var acct = String(Settings.get('BANK_ACCOUNT_NO', '')).replace(/\D/g, '');
+    if (acct.length >= 8) {
+      var masked = 0, hit = false;
+      (text.match(/[xX×*\d][xX×*\d\- ]{6,24}[xX×*\d]/g) || []).forEach(function (tok) {
+        var c = tok.replace(/[\- ]/g, '');
+        if (c.length !== acct.length) return;
+        var digits = c.replace(/\D/g, '').length;
+        if (digits < 3 || (digits === c.length && c !== acct)) return;   // เลขล้วนที่ไม่ใช่บัญชีร้าน = เลขอื่น (เบอร์โทร/เลขอ้างอิง)
+        masked++;
+        var same = true;
+        for (var k = 0; k < c.length; k++) if (/\d/.test(c[k]) && c[k] !== acct[k]) { same = false; break; }
+        if (same) hit = true;
+      });
+      out.account_match = hit ? true : (masked ? false : null);
+    }
+    return out;
+  },
+
+  /**
+   * อ่านตัวอักษรจากรูปด้วย OCR ของ Google Drive: อัปโหลดรูปเป็น Google Docs ชั่วคราว → ดึงข้อความ → ลบทิ้ง
+   * ใช้ Drive ของบัญชีร้านเอง ไม่ส่งรูปให้บริการภายนอก | ล้มเหลว = คืน '' (ไม่ขวางการแนบสลิป)
+   */
+  ocrText_: function (bytes, mime) {
+    if (this._ocrHook) return String(this._ocrHook(bytes, mime) || '');
+    if (typeof ScriptApp === 'undefined' || typeof ScriptApp.getOAuthToken !== 'function') return '';
+    var auth = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+    var boundary = 'wpat' + Utilities.getUuid().replace(/-/g, '');
+    var meta = JSON.stringify({ name: 'SLIP_OCR_TMP_' + Date.now(), mimeType: 'application/vnd.google-apps.document' });
+    var head = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + meta +
+      '\r\n--' + boundary + '\r\nContent-Type: ' + mime + '\r\n\r\n';
+    var payload = Utilities.newBlob(head).getBytes().concat(bytes).concat(Utilities.newBlob('\r\n--' + boundary + '--').getBytes());
+    var up = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&ocrLanguage=th&fields=id', {
+      method: 'post', contentType: 'multipart/related; boundary=' + boundary, payload: payload, headers: auth, muteHttpExceptions: true
+    });
+    if (up.getResponseCode() >= 300) {
+      console.warn('OCR สลิป: อัปโหลดไม่สำเร็จ ' + up.getResponseCode() + ' ' + String(up.getContentText()).slice(0, 300));
+      return '';
+    }
+    var id = JSON.parse(up.getContentText()).id;
+    try {
+      var txt = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '/export?mimeType=text/plain', { headers: auth, muteHttpExceptions: true });
+      return txt.getResponseCode() < 300 ? txt.getContentText('UTF-8') : '';
+    } finally {
+      try {
+        var del = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id, { method: 'delete', headers: auth, muteHttpExceptions: true });
+        if (del.getResponseCode() >= 300) DriveApp.getFileById(id).setTrashed(true);
+      } catch (e) { console.warn('OCR สลิป: ลบไฟล์ชั่วคราวไม่สำเร็จ ' + e); }
+    }
+  },
+
+  /**
+   * อ่านสลิป 1 ใบ — opt: { base64, mime, qr }
+   * คืน { read, qr, ref, bank, amount, time, account_match, ocr }
+   */
+  read: function (opt) {
+    var out = { read: true, qr: false, ref: '', bank: '', amount: 0, time: '', account_match: null, ocr: false };
+    var q = this.parseQr(opt.qr);
+    if (q) { out.qr = true; out.ref = q.ref; out.bank = q.bank; }
+    if (this.ocrEnabled() && opt.base64) {
+      try {
+        var img = DriveSvc.decodeImage(opt.base64, opt.mime);
+        var text = this.ocrText_(img.bytes, img.mime);
+        if (text && text.trim()) {
+          var t = this.parseText(text);
+          out.ocr = true;
+          out.amount = t.amount;
+          out.time = t.time;
+          out.account_match = t.account_match;
+        }
+      } catch (e) {
+        console.warn('อ่านสลิปอัตโนมัติไม่สำเร็จ: ' + (e && e.message || e));
+      }
+    }
+    return out;
+  },
+
+  /** คอลัมน์ของ Payments ที่ได้จากการอ่านสลิป */
+  fields: function (r) {
+    if (!r || !r.read) return {};
+    var flags = ['READ'];
+    if (r.qr) flags.push('QR');
+    if (r.ocr) flags.push('OCR');
+    if (r.account_match === true) flags.push('ACC_OK');
+    if (r.account_match === false) flags.push('ACC_NO');
+    return {
+      slip_ref: r.ref || '', slip_bank: r.bank || '', slip_read_amount: r.amount > 0 ? r.amount : '',
+      slip_read_time: r.time || '', slip_flags: flags.join(',')
+    };
+  },
+
+  /**
+   * สลิปใบเดียวกัน (เลขอ้างอิงเดียวกัน) ที่เคยแนบไว้ → [รหัสติดตามของออเดอร์นั้น]
+   * นับ: ออเดอร์อื่น (ที่ไม่ถูกตีกลับ) หรือออเดอร์เดียวกันที่รับเงินไปแล้ว — การส่งสลิปใบเดิมซ้ำแทนใบที่รอตรวจไม่นับ
+   */
+  duplicates: function (ref, orderId, exceptPaymentId) {
+    if (!ref) return [];
+    var seen = {}, out = [];
+    Db.where(SHEET.PAYMENTS, function (p) {
+      if (String(p.slip_ref || '') !== String(ref) || String(p.payment_id) === String(exceptPaymentId || '')) return false;
+      if (String(p.order_id) === String(orderId)) return p.verify_status === 'APPROVED';
+      return p.verify_status !== 'REJECTED';
+    }).forEach(function (p) {
+      if (seen[p.order_id]) return;
+      seen[p.order_id] = true;
+      var o = Db.findOne(SHEET.ORDERS, 'order_id', p.order_id);
+      out.push(o ? o.tracking_code : String(p.order_id));
+    });
+    return out;
+  },
+
+  /** ผลการอ่านสลิปของรายการรับเงิน 1 แถว (สำหรับหน้าแอดมิน) — null ถ้าไม่มีรูปหรือยังไม่เคยอ่าน */
+  check: function (p) {
+    var flags = String(p.slip_flags || '').split(',');
+    if (!p.slip_drive_file_id || flags.indexOf('READ') < 0) return null;
+    return {
+      qr: flags.indexOf('QR') >= 0, ocr: flags.indexOf('OCR') >= 0,
+      ref: p.slip_ref || '', bank: p.slip_bank || '',
+      read_amount: num_(p.slip_read_amount), read_time: p.slip_read_time || '',
+      account_match: flags.indexOf('ACC_OK') >= 0 ? true : (flags.indexOf('ACC_NO') >= 0 ? false : null),
+      duplicate_of: this.duplicates(p.slip_ref, p.order_id, p.payment_id)
+    };
+  }
+};
+
+/**
+ * หลักฐานการรับเงิน (รูปสลิป / รูปเงินสด / ใบรับเงินที่เซ็นแล้ว) ที่แนบตอนบันทึกรับเงิน — โรงโม่หรือแอดมิน
+ *   คืน { file, read } สำหรับส่งเข้า ON_PAYMENT_APPROVED (ctx.evidence) | ไม่มีรูป = null
+ */
+function paymentEvidence_(order, p, method, actorId) {
+  if (!p || !p.evidence_image_base64) return null;
+  ensureSchemaCols_(SHEET.PAYMENTS);
+  var file = DriveSvc.saveImage({
+    key: 'SLIPS', category: 'PAYMENT_EVIDENCE', baseName: 'PAYEV_' + order.order_id + '_' + DriveSvc.stamp(),
+    base64: p.evidence_image_base64, mime: p.evidence_mime, orderId: order.order_id, uploadedBy: actorId, isPublic: false
+  });
+  // เงินโอน: รูปคือสลิป → อ่าน QR/ยอดให้ด้วย | เงินสด/เช็ค: เก็บรูปไว้เป็นหลักฐานเฉย ๆ
+  var read = method === 'TRANSFER' ? SlipReader.read({ base64: p.evidence_image_base64, mime: p.evidence_mime, qr: p.slip_qr }) : null;
+  return { file: file, read: read };
+}
+
+
 /* ===================== gas/TriggerEngine.gs ===================== */
 /**
  * ============================================================================
@@ -6641,6 +7188,7 @@ var TriggerEngine = {
    */
   issueDocumentsAndRelease: function (order, actor) {
     actor = actor || SYSTEM_ACTOR;
+    order = Db.findOne(SHEET.ORDERS, 'order_id', order.order_id) || order;
     Trips.ensureRows(order);   // สร้างคิวโรงโม่ เที่ยวละ 1 แถว
     // ใบเสร็จทั้งออเดอร์ออกเฉพาะแบบ "โอนก่อนรับหิน" ที่ชำระครบในครั้งเดียว — เงินที่รับเป็นงวด/เก็บหน้าโรงโม่ มีใบเสร็จของเงินแต่ละก้อนอยู่แล้ว
     var approved = Db.where(SHEET.PAYMENTS, function (p) { return String(p.order_id) === String(order.order_id) && p.verify_status === 'APPROVED'; });
@@ -6692,6 +7240,11 @@ var TriggerHandlers = {
 
   /* ---- 2) แอดมินกด "ยืนยันรับคำสั่งซื้อ" → ล็อกคิวและยอดชำระ ---- */
   ON_ADMIN_CONFIRM: {
+    prepare: function (order, ctx) {
+      var t = (ctx.adjust && ctx.adjust.payment_terms) || order.payment_terms;
+      if (t === PAY_TERMS.DEPOSIT) ensureSchemaCols_(SHEET.ORDERS);   // ชีตรุ่นก่อนมีมัดจำ
+      return null;
+    },
     apply: function (order, ctx) {
       var adj = ctx.adjust || {};
       var patch = { payment_status: 'AWAITING_PAYMENT' };
@@ -6701,7 +7254,7 @@ var TriggerHandlers = {
         terms = Money.assertTerms(adj.payment_terms, order, order.member_id ? Db.findOne(SHEET.MEMBERS, 'member_id', order.member_id) : null);
         patch.payment_terms = terms;
       }
-      if (terms !== PAY_TERMS.BEFORE) patch.payment_status = 'UNPAID';
+      if (terms !== PAY_TERMS.BEFORE && terms !== PAY_TERMS.DEPOSIT) patch.payment_status = 'UNPAID';
       var deliveryFee = adj.delivery_fee !== undefined ? Math.max(num_(adj.delivery_fee), 0) : num_(order.delivery_fee);
       var discount = adj.discount !== undefined ? Math.max(num_(adj.discount), 0) : num_(order.discount);
       if (discount > num_(order.subtotal) + deliveryFee) fail_('BAD_INPUT', 'ส่วนลดมากกว่ายอดสินค้า');
@@ -6710,6 +7263,13 @@ var TriggerHandlers = {
       patch.discount = discount;
       patch.vat_amount = totals.vat_amount;
       patch.total_amount = totals.total_amount;
+      if (terms === PAY_TERMS.DEPOSIT) {
+        // มัดจำ: แอดมินกำหนดยอดเองได้ ไม่กำหนด = % ที่ตั้งไว้ของยอดล่าสุด
+        var dep = hasValue_(adj.deposit_amount) && num_(adj.deposit_amount) > 0 ? round2_(adj.deposit_amount) : Money.depositDefault(totals.total_amount);
+        if (dep > totals.total_amount) fail_('BAD_INPUT', 'มัดจำมากกว่ายอดรวมของออเดอร์');
+        if (!(dep > 0)) fail_('BAD_INPUT', 'กรุณาระบุยอดมัดจำ');
+        patch.deposit_amount = dep;
+      }
       if (adj.scheduled_date) patch.scheduled_date = assertDate_(adj.scheduled_date);
       if (adj.scheduled_time_slot) patch.scheduled_time_slot = str_(adj.scheduled_time_slot, 20);
       if (Trips.count(order) < 2) {   // ออเดอร์หลายเที่ยวแก้รถที่ "แผนเที่ยวรถ" เท่านั้น
@@ -6745,11 +7305,15 @@ var TriggerHandlers = {
   /* ---- 3) ลูกค้าอัปโหลดสลิป ---- */
   ON_SLIP_UPLOADED: {
     prepare: function (order, ctx) {
-      return DriveSvc.saveImage({
+      ensureSchemaCols_(SHEET.PAYMENTS);   // ชีตรุ่นก่อนมีการอ่านสลิป
+      var file = DriveSvc.saveImage({
         key: 'SLIPS', category: 'PAYMENT_SLIP', baseName: 'SLIP_' + order.order_id + '_' + DriveSvc.stamp(),
         base64: ctx.image_base64, mime: ctx.mime, orderId: order.order_id,
         uploadedBy: (ctx.actor || SYSTEM_ACTOR).id, isPublic: false
       });
+      // อ่านสลิปอัตโนมัติ: QR (ธนาคาร + เลขอ้างอิง) และยอดเงิน/วันเวลา — ช่วยกรอก ไม่ใช่การยืนยันกับธนาคาร
+      file.slip = SlipReader.read({ base64: ctx.image_base64, mime: ctx.mime, qr: ctx.slip_qr });
+      return file;
     },
     apply: function (order, ctx, file) {
       // สลิปเดิมที่ยังรอตรวจ → ถือว่าถูกแทนที่
@@ -6761,15 +7325,19 @@ var TriggerHandlers = {
         });
       });
       var st = Money.state(order);
-      var owed = st.outstanding > 0 ? st.outstanding : num_(order.total_amount);
-      Db.insert(SHEET.PAYMENTS, {
+      var owed = st.pay_now > 0 ? st.pay_now : num_(order.total_amount);
+      ctx.is_deposit = st.deposit_due > 0;
+      var rd = file.slip || {};
+      ctx.slip_read = rd;
+      ctx.slip_dup = SlipReader.duplicates(rd.ref, order.order_id);
+      Db.insert(SHEET.PAYMENTS, Object.assign({
         payment_id: newId_('PAY'), order_id: order.order_id,
-        amount_paid: ctx.amount ? round2_(ctx.amount) : owed,
-        payment_method: 'TRANSFER', transfer_datetime: str_(ctx.transfer_datetime, 30),
+        amount_paid: ctx.amount ? round2_(ctx.amount) : (rd.amount > 0 ? rd.amount : owed),   // ยอดที่อ่านได้จากสลิป (แอดมินแก้ได้ตอนยืนยัน)
+        payment_method: 'TRANSFER', transfer_datetime: str_(ctx.transfer_datetime, 30) || rd.time || '',
         slip_drive_file_id: file.file_id, slip_drive_url: file.view_url, slip_hyperlink: file.hyperlink,
         verify_status: 'PENDING', verified_by: '', verified_at: '', reject_reason: '', created_at: nowStr_(),
         source: 'SLIP'
-      });
+      }, SlipReader.fields(rd)));
       ctx.owed = owed;
       // ปล่อยคิวแล้ว (จ่ายที่โรงโม่ / จ่ายส่วนต่าง): สถานะหลักไม่ถอยกลับ — สลิปรอตรวจแสดงเป็นป้ายในคิวของแอดมิน
       if (isReleased_(order.order_status)) return { __to: order.order_status };
@@ -6778,7 +7346,9 @@ var TriggerHandlers = {
     after: function (order, ctx) {
       Notify.admins('มีสลิปรอตรวจสอบ ' + order.tracking_code, [
         'ลูกค้า: ' + (order.company_name || order.customer_name),
-        'ยอดที่ต้องชำระ: ' + money_(ctx.owed || order.total_amount) + ' บาท',
+        (ctx.is_deposit ? 'มัดจำที่ต้องโอน: ' : 'ยอดที่ต้องชำระ: ') + money_(ctx.owed || order.total_amount) + ' บาท',
+        slipReadLine_(ctx.slip_read, ctx.owed),
+        ctx.slip_dup && ctx.slip_dup.length ? '⚠️ สลิปนี้เคยแนบกับออเดอร์ ' + ctx.slip_dup.join(', ') + ' แล้ว' : '',
         '→ เข้าไปตรวจสลิปและกด "ยืนยันรับเงิน"'
       ], adminOrderUrl_(order), { badge: 'สลิปรอตรวจ', icon: '💸', button: 'เปิดตรวจสลิป' });
       return false; // ไม่ส่ง Push หาลูกค้าในขั้นนี้ (ประหยัดโควตา) — หน้า Tracking แสดงสถานะให้แล้ว
@@ -6816,8 +7386,9 @@ var TriggerHandlers = {
       var released = isReleased_(order.order_status);
       var st = Money.state(order);
       var pay = ctx.manual ? null : latestPayment_(order.order_id, 'PENDING');
+      var depositFlow = st.terms === PAY_TERMS.DEPOSIT && !released;   // ยังไม่ปล่อยคิว: รับมัดจำครบ = ปล่อยคิว
       var amount = (ctx.amount !== undefined && ctx.amount !== null && ctx.amount !== '' && num_(ctx.amount) > 0) ? round2_(ctx.amount)
-        : (st.outstanding > 0 ? st.outstanding : (pay ? num_(pay.amount_paid) : 0));
+        : (depositFlow && st.deposit_due > 0 ? st.deposit_due : (st.outstanding > 0 ? st.outstanding : (pay ? num_(pay.amount_paid) : 0)));
       if (!(amount > 0)) fail_('BAD_INPUT', 'ออเดอร์นี้ไม่มียอดค้างชำระ กรุณาระบุจำนวนเงินที่รับ');
       if (amount > 50000000) fail_('BAD_INPUT', 'จำนวนเงินสูงผิดปกติ กรุณาตรวจสอบ');
       var method = ['CASH', 'CHEQUE', 'TRANSFER', 'OTHER'].indexOf(ctx.payment_method) >= 0 ? ctx.payment_method : 'CASH';
@@ -6830,13 +7401,15 @@ var TriggerHandlers = {
       } else {
         // รับเงินสด/เช็ค หรือยืนยันโดยไม่มีสลิปในระบบ
         payId = newId_('PAY');
-        Db.insert(SHEET.PAYMENTS, {
+        var ev = ctx.evidence || null;   // หลักฐานที่ผู้รับเงินแนบ (รูปสลิป / รูปเงินสด / ใบรับเงิน) — ดู paymentEvidence_
+        Db.insert(SHEET.PAYMENTS, Object.assign({
           payment_id: payId, order_id: order.order_id, amount_paid: amount,
-          payment_method: method, transfer_datetime: nowStr_(), slip_drive_file_id: '', slip_drive_url: '',
-          slip_hyperlink: '', verify_status: 'APPROVED', verified_by: actorId, verified_at: nowStr_(),
+          payment_method: method, transfer_datetime: (ev && ev.read && ev.read.time) || nowStr_(),
+          slip_drive_file_id: ev ? ev.file.file_id : '', slip_drive_url: ev ? ev.file.view_url : '',
+          slip_hyperlink: ev ? ev.file.hyperlink : '', verify_status: 'APPROVED', verified_by: actorId, verified_at: nowStr_(),
           reject_reason: '', created_at: nowStr_(),
           pickup_id: ctx.pickup_id || '', source: ctx.source || 'ADMIN', note: str_(ctx.pay_note, 200)
-        });
+        }, ev && ev.read ? SlipReader.fields(ev.read) : {}));
       }
       ctx.payment_id = payId;
       ctx.paid_now = amount;
@@ -6854,6 +7427,11 @@ var TriggerHandlers = {
         return { __to: order.order_status };
       }
       var paidAfter = round2_(st.paid + amount);
+      if (depositFlow) {
+        if (paidAfter < st.deposit - st.tol) ctx.partial = true;   // มัดจำยังไม่ครบ: รอส่วนที่เหลือ
+        else ctx.deposit_met = true;                               // มัดจำครบ: ออกใบสั่งของและปล่อยคิวใน after
+        return { __to: STATUS.CONFIRMED, payment_status: 'PARTIAL', paid_amount: paidAfter };
+      }
       if (paidAfter < num_(order.total_amount) - st.tol) {
         // ชำระบางส่วน: ยังไม่ปล่อยคิว (แอดมินเลือก "ปล่อยคิว เก็บส่วนที่เหลือที่โรงโม่" ได้)
         ctx.partial = true;
@@ -6868,6 +7446,13 @@ var TriggerHandlers = {
     },
     after: function (order, ctx, result) {
       var actor = ctx.actor || SYSTEM_ACTOR;
+      if (ctx.deposit_met) {
+        // ใบเสร็จของเงินมัดจำ → ใบสั่งของ → ปล่อยคิว (ลูกค้าได้ข้อความเดียวตอนปล่อยคิว พร้อมปุ่มเปิดใบเสร็จ)
+        Docs.issue(order, 'RECEIPT', actor.id, { payment_id: ctx.payment_id });
+        var chainD = TriggerEngine.issueDocumentsAndRelease(order, actor);
+        if (chainD && chainD.warning) result.warning = chainD.warning;
+        return false;
+      }
       if (result.to === STATUS.PAID_RECEIPT) {
         var chain = TriggerEngine.issueDocumentsAndRelease(order, actor);
         if (chain && chain.warning) result.warning = chain.warning;
@@ -6886,7 +7471,7 @@ var TriggerHandlers = {
   ON_QUEUE_RELEASED: {
     apply: function (order) {
       var st = Money.state(order);
-      var patch = { payment_status: st.terms === PAY_TERMS.ACCOUNT ? 'ACCOUNT' : (st.paid > st.tol ? 'PARTIAL' : 'UNPAID') };
+      var patch = { payment_status: st.terms === PAY_TERMS.ACCOUNT ? 'ACCOUNT' : (st.paid > st.tol ? (st.outstanding <= 0 ? 'PAID' : 'PARTIAL') : 'UNPAID') };
       if (!order.driver_pass_key) {
         patch.driver_pass_key = randCode_(24);
         patch.driver_pass_url = Urls.pickup(order.tracking_code, patch.driver_pass_key);
@@ -6941,7 +7526,7 @@ var TriggerHandlers = {
     apply: function (order, ctx) {
       var pk = Trips.pick(order, ctx, 'ON_TRUCK_CHECKIN');
       if (TRIP_DONE.indexOf(pk.pickup_status) >= 0) fail_('INVALID_TRANSITION', 'รถเที่ยวนี้ชั่งน้ำหนักและปล่อยออกจากโรงโม่แล้ว');
-      var patch = {};
+      var patch = { loc_lat: '', loc_lng: '', loc_acc: '', loc_at: '' };   // ถึงโรงโม่แล้ว ไม่ต้องใช้ตำแหน่งอีก → ลบทิ้ง
       ctx.first_arrival = !pk.arrived_at;
       if (!pk.arrived_at) patch.arrived_at = nowStr_();
       if (ctx.source === 'QUARRY') {
@@ -7004,7 +7589,8 @@ var TriggerHandlers = {
         weighbridge_weight: prep.net,
         weighbridge_drive_id: prep.weigh.file_id, weighbridge_url: prep.weigh.view_url,
         quarry_staff_id: (ctx.actor || SYSTEM_ACTOR).id, quarry_notes: str_(ctx.notes, 500),
-        released_at: nowStr_()
+        released_at: nowStr_(),
+        loc_lat: '', loc_lng: '', loc_acc: '', loc_at: ''
       };
       if (prep.weight_in !== null) patch.weight_in = round2_(prep.weight_in);
       if (prep.weight_out !== null) patch.weight_out = round2_(prep.weight_out);
@@ -7207,6 +7793,20 @@ function tripAdminLine_(order) {
   var tons = 0;
   orderItems_(order.order_id).forEach(function (it) { if (String(it.unit) === 'ตัน') tons += num_(it.quantity); });
   return tons > cap * 1.1 ? '⚠️ ' + qty_(tons) + ' ตัน เกินรถ 1 เที่ยว (' + qty_(cap) + ' ตัน) — ลูกค้ายังไม่ได้แบ่งเที่ยวรถ กรุณาช่วยจัดเที่ยว' : '';
+}
+
+/** บรรทัดสรุปผลการอ่านสลิปสำหรับแจ้งแอดมิน ('' ถ้าอ่านอะไรไม่ได้) */
+function slipReadLine_(rd, expected) {
+  if (!rd || !rd.read) return '';
+  var parts = [];
+  if (rd.amount > 0) {
+    parts.push('ยอดในสลิป ' + money_(rd.amount) + ' บาท' + (num_(expected) > 0 && Math.abs(rd.amount - num_(expected)) > Money.tol() ? ' ⚠️ ไม่ตรงกับยอดที่ต้องได้รับ' : ''));
+  }
+  if (rd.bank) parts.push(rd.bank);
+  if (rd.time) parts.push('โอน ' + thaiDate_(rd.time, rd.time.length > 10));
+  if (!rd.qr) parts.push('ไม่พบ QR ของสลิป');
+  if (rd.account_match === false) parts.push('⚠️ เลขบัญชีผู้รับไม่ตรงกับบัญชีร้าน');
+  return parts.length ? 'อ่านจากสลิป: ' + parts.join(' • ') : '';
 }
 
 function latestPayment_(orderId, status) {
@@ -8140,7 +8740,7 @@ Urls.driveImage = function (id) {
   return c && c.indexOf('data:image/') === 0 ? c : '';
 };
 
-var DEMO_SCHEMA_VERSION = '5';   // เพิ่มเลขเมื่อ SCHEMA หรือ seedSettings_ มีรายการใหม่
+var DEMO_SCHEMA_VERSION = '8';   // เพิ่มเลขเมื่อ SCHEMA หรือ seedSettings_ มีรายการใหม่
 function resetCaches_() { Db._ss = null; Db.reset(); Secrets._cache = null; Api._routes = null; }
 
 root.WPAT_DEMO = {
@@ -8196,6 +8796,9 @@ root.WPAT_DEMO = {
   outbox: function () { return __S._demo.state().outbox.slice().reverse(); },
   file: function (id) { return { meta: __S._demo.fileMeta(id), content: __S._demo.fileContent(id) }; },
   sheet: function (name) { resetCaches_(); return Db.all(name); },
-  bahtText: bahtText_
+  bahtText: bahtText_,
+  slip: SlipReader
 };
+/* โหมดเดโมไม่มี Google Drive จริง: ตัวอ่านตัวอักษรคืนข้อความที่ชุดทดสอบ/หน้าเดโมกำหนดไว้ (ไม่กำหนด = อ่านไม่ได้) */
+SlipReader._ocrHook = function () { return root.__WPAT_SLIP_TEXT || ''; };
 })(typeof window !== 'undefined' ? window : globalThis);
