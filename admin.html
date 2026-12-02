@@ -1265,18 +1265,53 @@
     var m = U.modal({
       title: isNew ? 'เพิ่มโรงโม่' : 'แก้ไข ' + q.name, size: 'lg',
       html: '<div class="grid sm:grid-cols-2 gap-x-3">' + field('ชื่อโรงโม่ <span class="req">*</span>', inp('name', q.name), '', 'sm:col-span-2') +
-        field('ที่อยู่', inp('address', q.address), '', 'sm:col-span-2') + field('ละติจูด', inp('lat', q.lat, 'inputmode="decimal" placeholder="14.5289"')) + field('ลองจิจูด', inp('lng', q.lng, 'inputmode="decimal" placeholder="100.9103"')) +
+        field('ที่อยู่', inp('address', q.address), '', 'sm:col-span-2') +
+        field('ละติจูด', inp('lat', q.lat, 'inputmode="decimal" placeholder="16.1813384"'), 'วางพิกัดจาก Google Maps ทั้งคู่ในช่องนี้ได้เลย ระบบแยกให้') + field('ลองจิจูด', inp('lng', q.lng, 'inputmode="decimal" placeholder="100.7320778"')) +
         field('ลิงก์ Google Maps', inp('google_maps_url', q.google_maps_url, 'placeholder="https://maps.app.goo.gl/..."'), 'ใช้พิกัดนำทางเป็นหลัก ลิงก์นี้เป็นทางเลือกสำรอง', 'sm:col-span-2') +
+        '<div class="wp-alert wp-alert-danger sm:col-span-2 mb-3" data-qerr role="alert" hidden></div>' +
         field('ผู้ติดต่อ', inp('contact_name', q.contact_name)) + field('เบอร์โทร', inp('contact_phone', q.contact_phone, 'inputmode="tel"')) +
         field('เวลาทำการ', inp('operating_hours', q.operating_hours), '', 'sm:col-span-2') +
         field('กฎการเข้าโรงโม่ (คั่นแต่ละข้อด้วย •)', '<textarea class="wp-textarea" name="truck_rules">' + esc(q.truck_rules || '') + '</textarea>', '', 'sm:col-span-2') +
         '<label class="flex items-center gap-2 sm:col-span-2 mb-2"><input type="checkbox" name="is_active" ' + (q.is_active ? 'checked' : '') + ' style="width:20px;height:20px"> เปิดให้บริการ</label></div>',
       footer: '<button class="wp-btn wp-btn-gold" type="button" data-save>บันทึก</button>'
     });
+    var f = m.body, errBox = f.querySelector('[data-qerr]');
+    /* พิกัดที่คัดลอกจาก Google Maps มาเป็นคู่ "16.18, 100.73" → แยกลงสองช่อง; ตัด ° และช่องว่าง */
+    function num(s) { return String(s || '').replace(/[°\s]/g, '').replace(/[^\d.\-]/g, ''); }
+    function splitPair(el) {
+      var mm = String(el.value).match(/(-?\d{1,3}(?:\.\d+)?)\s*°?\s*[NS]?\s*[,\s]\s*(-?\d{1,3}(?:\.\d+)?)/i);
+      if (!mm) return false;
+      f.querySelector('[name="lat"]').value = mm[1];
+      f.querySelector('[name="lng"]').value = mm[2];
+      return true;
+    }
+    ['lat', 'lng'].forEach(function (n) {
+      f.querySelector('[name="' + n + '"]').addEventListener('input', function () { if (/[,\s]\s*-?\d/.test(this.value.trim())) splitPair(this); });
+    });
+    /* ลิงก์ Maps แบบยาวมีพิกัดอยู่ในลิงก์ (…/@16.18,100.73,15z หรือ ?q=16.18,100.73) → เติมพิกัดให้ถ้ายังว่าง */
+    f.querySelector('[name="google_maps_url"]').addEventListener('change', function () {
+      var mm = this.value.match(/[@=](-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/);
+      if (mm && !f.querySelector('[name="lat"]').value.trim()) { f.querySelector('[name="lat"]').value = mm[1]; f.querySelector('[name="lng"]').value = mm[2]; }
+    });
     m.foot.querySelector('[data-save]').addEventListener('click', function () {
-      var v = vals(m.body);
+      ['lat', 'lng'].forEach(function (n) { var el = f.querySelector('[name="' + n + '"]'); if (/[,\s]\s*-?\d/.test(el.value.trim())) splitPair(el); });
+      var v = vals(f);
+      var badCoord = [v.lat, v.lng].some(function (s) { return s && !/^-?\d+(\.\d+)?$/.test(num(s)); });
+      v.lat = num(v.lat); v.lng = num(v.lng);
+      var url = v.google_maps_url;
+      if (url && !/^https?:\/\//i.test(url) && /^(www\.)?(maps\.app\.goo\.gl|goo\.gl|maps\.google|google\.)/i.test(url)) url = 'https://' + url;
+      v.google_maps_url = url.replace(/^http:\/\//i, 'https://');
+      errBox.hidden = true;
+      var msg = '';
+      if (!v.name) msg = 'กรุณากรอกชื่อโรงโม่';
+      else if (badCoord || (v.lat && !(Math.abs(+v.lat) <= 90)) || (v.lng && !(Math.abs(+v.lng) <= 180)) || (!v.lat !== !v.lng)) msg = 'พิกัดไม่ถูกต้อง: ใส่ละติจูดและลองจิจูดเป็นตัวเลข เช่น 16.1813384 และ 100.7320778';
+      else if (v.google_maps_url && !/^https:\/\//i.test(v.google_maps_url)) msg = 'ลิงก์ Google Maps ต้องขึ้นต้นด้วย https:// (กดแชร์ในแอป Google Maps แล้วคัดลอกลิงก์)';
+      if (msg) { errBox.textContent = msg; errBox.hidden = false; return; }
       if (!isNew) v.quarry_id = q.quarry_id;
-      U.busy(this, api('admin.saveQuarry', v).then(function (d) { master = d; m.close(); renderMaster(); U.toast('บันทึกโรงโม่แล้ว', 'ok'); })).catch(fail);
+      U.busy(this, api('admin.saveQuarry', v).then(function (d) { master = d; m.close(); renderMaster(); U.toast('บันทึกโรงโม่แล้ว', 'ok'); })).catch(function (e) {
+        errBox.textContent = 'บันทึกไม่สำเร็จ: ' + ((e && e.message) || 'เกิดข้อผิดพลาด');
+        errBox.hidden = false;
+      });
     });
   }
 
@@ -1351,15 +1386,43 @@
         field('บทบาท', sel('role', roles, u.role)) + field('โรงโม่ (เฉพาะฝ่ายโรงโม่)', sel('quarry_id', [['', '—']].concat(master.quarries.map(function (q) { return [q.quarry_id, q.name]; })), u.quarry_id)) +
         field('เบอร์โทร', inp('phone', u.phone, 'inputmode="tel"')) + field('LINE User ID', inp('line_user_id', u.line_user_id, 'placeholder="U..."')) +
         field('อีเมล (ใช้ตอนลืมรหัสผ่าน)', inp('email', u.email, 'type="email" autocapitalize="none" autocomplete="off"')) +
-        field(isNew ? 'รหัสผ่านเริ่มต้น <span class="req">*</span>' : 'ตั้งรหัสผ่านใหม่ (เว้นว่าง = ไม่เปลี่ยน)', inp('password', '', 'type="password" autocomplete="new-password"'), 'อย่างน้อย 8 ตัวอักษร', 'sm:col-span-2') +
+        field(isNew ? 'รหัสผ่านเริ่มต้น <span class="req">*</span>' : 'ตั้งรหัสผ่านใหม่ (เว้นว่าง = ไม่เปลี่ยน)', inp('password', '', 'type="password" autocomplete="new-password"') +
+          '<div class="flex flex-wrap gap-2 mt-2"><button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-genpw>สุ่มรหัสผ่าน</button><button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-copypw>' + U.icon('copy') + 'คัดลอก</button></div>',
+          'อย่างน้อย 8 ตัวอักษร • ระบบเก็บรหัสผ่านแบบเข้ารหัสทางเดียว จึงดูรหัสเดิมไม่ได้ ถ้าพนักงานลืม ให้ตั้งรหัสใหม่ที่นี่แล้วส่งให้', 'sm:col-span-2') +
         '<label class="flex items-center gap-2 sm:col-span-2 mb-2"><input type="checkbox" name="is_active" ' + (u.is_active ? 'checked' : '') + ' style="width:20px;height:20px"> เปิดใช้งานบัญชีนี้</label></div>',
       footer: '<button class="wp-btn wp-btn-gold" type="button" data-save>บันทึก</button>'
+    });
+    var pw = m.body.querySelector('[name="password"]');
+    function showPw() { var eye = pw.parentNode.querySelector('.wp-pass-btn'); if (pw.type === 'password' && eye) eye.click(); }
+    m.body.querySelector('[data-genpw]').addEventListener('click', function () {
+      // 10 ตัว ตัดตัวที่อ่านสับสน (0/O, 1/l/I) เพื่อให้บอกต่อทางโทรศัพท์ได้
+      var abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789', a = new Uint32Array(10), s = '';
+      (window.crypto || window.msCrypto).getRandomValues(a);
+      for (var i = 0; i < a.length; i++) s += abc.charAt(a[i] % abc.length);
+      pw.value = s;
+      showPw();
+    });
+    m.body.querySelector('[data-copypw]').addEventListener('click', function () {
+      if (!pw.value) { U.toast('ยังไม่มีรหัสผ่านใหม่ให้คัดลอก', 'error'); return; }
+      U.copy(pw.value);
     });
     m.foot.querySelector('[data-save]').addEventListener('click', function () {
       var v = vals(m.body);
       if (!isNew) { v.user_id = u.user_id; delete v.username; }
       if (!v.password) delete v.password;
-      U.busy(this, api('admin.saveUser', v).then(function (rows) { m.close(); renderUsers(rows); U.toast('บันทึกผู้ใช้แล้ว', 'ok'); })).catch(fail);
+      var name = isNew ? v.username : u.username, newPw = v.password;
+      U.busy(this, api('admin.saveUser', v).then(function (rows) {
+        m.close(); renderUsers(rows); U.toast('บันทึกผู้ใช้แล้ว', 'ok');
+        if (newPw) {   // แสดงรหัสใหม่ครั้งเดียว ให้คัดลอกส่งให้พนักงาน (ปิดหน้าต่างแล้วดูอีกไม่ได้)
+          var d = U.modal({
+            title: 'รหัสผ่านใหม่ของ ' + name,
+            html: '<p class="wp-muted mt-0">คัดลอกส่งให้พนักงานตอนนี้ ปิดหน้าต่างนี้แล้วจะดูรหัสนี้อีกไม่ได้ พนักงานควรเปลี่ยนเป็นรหัสของตัวเองหลังเข้าสู่ระบบ</p>' +
+              '<div class="wp-card wp-card-pad text-center"><div class="wp-muted text-sm">ชื่อผู้ใช้</div><div class="font-medium mb-2">' + esc(name) + '</div><div class="wp-muted text-sm">รหัสผ่าน</div><div class="num text-xl font-semibold" style="letter-spacing:.06em;overflow-wrap:anywhere">' + esc(newPw) + '</div></div>',
+            footer: '<button class="wp-btn wp-btn-gold" type="button" data-cp>' + U.icon('copy') + 'คัดลอกชื่อผู้ใช้และรหัสผ่าน</button>'
+          });
+          d.foot.querySelector('[data-cp]').addEventListener('click', function () { U.copy('ชื่อผู้ใช้: ' + name + '\nรหัสผ่าน: ' + newPw); });
+        }
+      })).catch(fail);
     });
   }
 
