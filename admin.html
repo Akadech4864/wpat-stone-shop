@@ -1386,9 +1386,9 @@
         field('บทบาท', sel('role', roles, u.role)) + field('โรงโม่ (เฉพาะฝ่ายโรงโม่)', sel('quarry_id', [['', '—']].concat(master.quarries.map(function (q) { return [q.quarry_id, q.name]; })), u.quarry_id)) +
         field('เบอร์โทร', inp('phone', u.phone, 'inputmode="tel"')) + field('LINE User ID', inp('line_user_id', u.line_user_id, 'placeholder="U..."')) +
         field('อีเมล (ใช้ตอนลืมรหัสผ่าน)', inp('email', u.email, 'type="email" autocapitalize="none" autocomplete="off"')) +
-        field(isNew ? 'รหัสผ่านเริ่มต้น <span class="req">*</span>' : 'ตั้งรหัสผ่านใหม่ (เว้นว่าง = ไม่เปลี่ยน)', inp('password', '', 'type="password" autocomplete="new-password"') +
+        field(isNew ? 'รหัสผ่านเริ่มต้น <span class="req">*</span>' : 'ตั้งรหัสผ่านใหม่ (เว้นว่าง = ไม่เปลี่ยน)', (isNew ? '' : '<div class="wp-muted text-sm mb-2">รหัสผ่านปัจจุบัน: <b>••••••••</b> (ดูไม่ได้) · เปลี่ยนล่าสุด ' + (u.password_changed_at ? esc(U.thaiDate(u.password_changed_at, true)) : 'ไม่มีบันทึก') + '</div>') + inp('password', '', 'type="password" autocomplete="new-password"') +
           '<div class="flex flex-wrap gap-2 mt-2"><button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-genpw>สุ่มรหัสผ่าน</button><button class="wp-btn wp-btn-outline wp-btn-sm" type="button" data-copypw>' + U.icon('copy') + 'คัดลอก</button></div>',
-          'อย่างน้อย 8 ตัวอักษร • ระบบเก็บรหัสผ่านแบบเข้ารหัสทางเดียว จึงดูรหัสเดิมไม่ได้ ถ้าพนักงานลืม ให้ตั้งรหัสใหม่ที่นี่แล้วส่งให้', 'sm:col-span-2') +
+          'อย่างน้อย 8 ตัวอักษร • ช่องนี้ว่างทุกครั้งที่เปิด เพราะระบบเก็บรหัสผ่านแบบเข้ารหัสทางเดียว ไม่มีใครดูรหัสเดิมได้ ถ้าลืม ให้ตั้งรหัสใหม่ที่นี่แล้วส่งให้', 'sm:col-span-2') +
         '<label class="flex items-center gap-2 sm:col-span-2 mb-2"><input type="checkbox" name="is_active" ' + (u.is_active ? 'checked' : '') + ' style="width:20px;height:20px"> เปิดใช้งานบัญชีนี้</label></div>',
       footer: '<button class="wp-btn wp-btn-gold" type="button" data-save>บันทึก</button>'
     });

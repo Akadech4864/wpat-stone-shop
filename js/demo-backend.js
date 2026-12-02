@@ -708,7 +708,7 @@ SCHEMA['Drive_Files_Index'] = {
 SCHEMA['Users_Admin'] = {
   pk: 'user_id',
   cols: ['user_id', 'username', 'password_hash', 'salt', 'full_name', 'role', 'quarry_id', 'phone',
-    'line_user_id', 'is_active', 'last_login_at', 'email', 'email_sig'],
+    'line_user_id', 'is_active', 'last_login_at', 'email', 'email_sig', 'password_changed_at'],
   enums: { role: ['SUPER_ADMIN', 'COORDINATOR', 'QUARRY_STAFF', 'DRIVER'], is_active: BOOL_ }
 };
 
@@ -2438,7 +2438,8 @@ function apiAdminUsers_() {
     return {
       user_id: u.user_id, username: u.username, full_name: u.full_name, role: u.role, quarry_id: u.quarry_id,
       quarry_name: (quarryBy[u.quarry_id] || {}).name || '', phone: u.phone, line_user_id: u.line_user_id,
-      is_active: isTrue_(u.is_active), last_login_at: u.last_login_at, email: VerifiedEmail.of(u)
+      is_active: isTrue_(u.is_active), last_login_at: u.last_login_at, email: VerifiedEmail.of(u),
+      password_changed_at: u.password_changed_at || ''
     };
   });
 }
@@ -2456,8 +2457,7 @@ function apiAdminSaveUser_(p, s) {
   };
   if (p.password) {
     Auth.assertStaffPassword(p.password);
-    rec.salt = Auth.makeSalt();
-    rec.password_hash = Auth.hash(String(p.password), rec.salt);
+    Object.assign(rec, Auth.staffPasswordPatch(p.password));
   }
   var revokeId = '';
   // อีเมลสำหรับกู้รหัสผ่าน: ผู้บริหารกรอกให้ ระบบเซ็นกำกับ (อีเมลที่พิมพ์ลงชีตเองใช้กู้รหัสไม่ได้)
@@ -2894,10 +2894,16 @@ var Auth = {
       fail_('LOGIN_FAILED', 'รหัสผ่านเดิมไม่ถูกต้อง');
     }
     this.assertStaffPassword(newPassword);
-    var salt = this.makeSalt();
-    Db.update(SHEET.USERS, 'user_id', user.user_id, { salt: salt, password_hash: this.hash(String(newPassword), salt) });
+    Db.update(SHEET.USERS, 'user_id', user.user_id, this.staffPasswordPatch(newPassword));
     this.revokeUserSessions(user.user_id, session.token);   // เครื่องอื่นที่จดจำไว้ต้องล็อกอินใหม่
     return { changed: true };
+  },
+
+  /** ข้อมูลรหัสผ่านพนักงานชุดใหม่ (เกลือ + แฮช + เวลาที่เปลี่ยน) — ใช้กับ Db.update/insert */
+  staffPasswordPatch: function (pw) {
+    ensureSchemaCols_(SHEET.USERS);
+    var salt = this.makeSalt();
+    return { salt: salt, password_hash: this.hash(String(pw), salt), password_changed_at: nowStr_() };
   },
 
   assertStaffPassword: function (pw) {
@@ -6608,8 +6614,7 @@ var Recovery = {
       Auth.clearFail('member:' + m.customer_key);
       return Auth.memberSession_(m);
     }
-    var salt = Auth.makeSalt();
-    var u = Db.update(SHEET.USERS, 'user_id', data.id, { salt: salt, password_hash: Auth.hash(String(p.new_password), salt) });
+    var u = Db.update(SHEET.USERS, 'user_id', data.id, Auth.staffPasswordPatch(p.new_password));
     Auth.clearFail('staff:' + u.username);
     var to = VerifiedEmail.of(u) || (u.role === ROLE.SUPER_ADMIN ? this.ownerEmail_() : '');
     try {
@@ -7055,8 +7060,7 @@ function resetStaffPassword(username, newPassword) {
   }
   var user = Db.findOne(SHEET.USERS, 'username', String(username).toLowerCase());
   if (!user) throw new Error('ไม่พบผู้ใช้ ' + username);
-  var salt = Auth.makeSalt();
-  Db.update(SHEET.USERS, 'user_id', user.user_id, { salt: salt, password_hash: Auth.hash(String(newPassword), salt) });
+  Db.update(SHEET.USERS, 'user_id', user.user_id, Auth.staffPasswordPatch(newPassword));
   Auth.revokeUserSessions(user.user_id);
   Logger.log('ตั้งรหัสผ่านใหม่ให้ ' + username + ' เรียบร้อย');
 }
