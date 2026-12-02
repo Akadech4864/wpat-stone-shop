@@ -67,11 +67,9 @@
       '.q3-compact .q3-legend,.q3-compact .q3-scale{display:none}' +
       '.q3-compact .q3-tools{right:8px;top:8px}' +
       '.q3-compact:not(.q3-full) .q3-tools [data-t="in"],.q3-compact:not(.q3-full) .q3-tools [data-t="out"],.q3-compact:not(.q3-full) .q3-tools [data-t="north"]{display:none}' +
-      /* วิธีใช้เมาส์ + ข้อความเตือนเมื่อเลื่อนล้อโดยไม่กด Ctrl */
+      /* วิธีใช้เมาส์ */
       '.q3-help{position:absolute;right:10px;bottom:10px;background:rgba(11,35,74,.82);color:#E6EDF7;border-radius:8px;padding:3px 10px;font-size:11px;line-height:1.6;max-width:calc(100% - 200px);text-align:right}' +
       '.q3-help b{color:#FFD66B;font-weight:600}' +
-      '.q3-hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(7,24,51,.45);color:#fff;font-size:15px;font-weight:600;text-align:center;padding:16px;opacity:0;transition:opacity .25s;z-index:3}' +
-      '.q3-hint.on{opacity:1}' +
       '.q3-canvas:focus{outline:none}.q3-canvas:focus-visible{outline:3px solid rgba(234,179,56,.75);outline-offset:-3px}' +
       '.q3-compact .q3-help{display:none}' +
       '@keyframes q3-blink{50%{opacity:.25}}' +
@@ -758,13 +756,18 @@
       pit: { tx: 42, tz: 22, k: 0.62, el: 0.8 }
     };
     function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+    function faceNorth() {
+      var tau = Math.PI * 2;
+      cam.az = ((cam.az % tau) + tau * 1.5) % tau - Math.PI;              // ย่อมุมให้อยู่ในช่วง −180°…180°
+      goal.az = 0;
+    }
     function jump(name) {
       var pr = PRESETS[name] || PRESETS.all;
       preset = PRESETS[name] ? name : 'all';
       goal.tx = pr.tx; goal.tz = pr.tz;
       goal.dist = Math.max(22, fitDist * pr.k);
       goal.el = top2d ? 1.5 : pr.el;
-      if (preset === 'all') goal.az = 0;
+      if (preset === 'all') faceNorth();
       syncUi();
       dirty = true;
     }
@@ -839,7 +842,6 @@
       full: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>'
     };
     function svg(name) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + SVG[name] + '</svg>'; }
-    var MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '') ? '⌘' : 'Ctrl';
     var ui = document.createElement('div');
     ui.className = 'q3-ui q3-overlay';
     ui.innerHTML =
@@ -856,15 +858,8 @@
       '<div><i style="background:#E0A526"></i>รอรถเข้า</div><div><i style="background:#1D4F9E"></i>ในโรงโม่</div>' +
       '<div><i style="background:#2E9E5B"></i>รับแล้ว</div><div><i style="background:rgba(148,163,184,.55);border:1px dashed #E2E8F0"></i>ยังไม่ปล่อยคิว</div></div>' +
       '<div class="q3-scale"><span></span><i></i></div>' +
-      '<div class="q3-help"><b>ลาก</b> เลื่อนภาพ · <b>คลิกขวาลาก</b> หมุน · <b>' + MOD + ' + ล้อเมาส์</b> ซูม · <b>ดับเบิลคลิก</b> ขยาย</div>' +
-      '<div class="q3-hint" aria-hidden="true">กด ' + MOD + ' ค้างไว้ แล้วเลื่อนล้อเมาส์เพื่อซูม</div>';
+      '<div class="q3-help"><b>ลาก</b> เลื่อนภาพ · <b>ล้อเมาส์</b> ซูม · <b>คลิกขวาลาก</b> หมุน · <b>ดับเบิลคลิก</b> ขยาย</div>';
     container.appendChild(ui);
-    var hintEl = ui.querySelector('.q3-hint'), hintTimer = 0;
-    function flashHint() {
-      hintEl.classList.add('on');
-      clearTimeout(hintTimer);
-      hintTimer = setTimeout(function () { hintEl.classList.remove('on'); }, 1400);
-    }
     var scaleEl = ui.querySelector('.q3-scale'), scaleTxt = scaleEl.querySelector('span'), scaleBar = scaleEl.querySelector('i'), scaleKey = '';
     function syncUi() {
       Array.prototype.forEach.call(ui.querySelectorAll('[data-j]'), function (b) { b.classList.toggle('on', b.getAttribute('data-j') === preset); });
@@ -877,11 +872,11 @@
       if (j) return jump(j);
       if (t === 'in') return zoom(0.78);
       if (t === 'out') return zoom(1.28);
-      if (t === 'north') { goal.az = 0; if (!top2d) goal.el = (PRESETS[preset] || PRESETS.all).el; dirty = true; return; }
+      if (t === 'north') { faceNorth(); if (!top2d) goal.el = (PRESETS[preset] || PRESETS.all).el; dirty = true; return; }
       if (t === '2d') {
         top2d = !top2d;
         goal.el = top2d ? 1.5 : (PRESETS[preset] || PRESETS.all).el;
-        if (top2d) goal.az = 0;
+        if (top2d) faceNorth();
         syncUi();
         dirty = true;
         return;
@@ -1009,8 +1004,8 @@
       return found;
     }
     /*
-     * เมาส์: ลากซ้าย (หรือกด Ctrl/⌘ ค้างแล้วลาก) = เลื่อนภาพ · ลากขวา หรือ Shift + ลาก = หมุน/ก้มเงย
-     *        Ctrl/⌘ + ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ (โหมดเต็มจอใช้ล้อได้เลย) · ดับเบิลคลิก = ขยายตรงนั้น
+     * เมาส์: ลากซ้าย (หรือกด Ctrl/⌘ ค้างแล้วลาก) = เลื่อนภาพ · ลากขวา หรือ Shift + ลาก = หมุนได้รอบ 360° / ก้มเงย
+     *        ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ · ดับเบิลคลิก = ขยายตรงนั้น
      * นิ้ว:  โหมดปกติ ลากซ้ายขวา = หมุน (ลากขึ้นลง = เลื่อนหน้าเว็บ) · เต็มจอ ลากนิ้วเดียว = เลื่อนภาพ
      *        สองนิ้ว = บีบซูม + บิดหมุน + เลื่อนภาพ
      */
@@ -1045,7 +1040,7 @@
           var da = m.ang - drag.ang0;
           while (da > Math.PI) da -= Math.PI * 2;
           while (da < -Math.PI) da += Math.PI * 2;
-          goal.az = cam.az = clamp(drag.az - da, -1.5, 1.5);
+          goal.az = cam.az = drag.az - da;
         }
         if (drag.anchor) {
           var c = groundAt(m.x, m.y);
@@ -1065,7 +1060,7 @@
             var cur = drag.anchor && groundAt(ev.clientX, ev.clientY);
             if (cur) setTarget(cam.tx + drag.anchor.x - cur.x, cam.tz + drag.anchor.z - cur.z, true);
           } else {
-            goal.az = cam.az = clamp(drag.az - d * 0.006, -1.5, 1.5);
+            goal.az = cam.az = drag.az - d * 0.006;
             // ลากขึ้นลง = ก้ม/เงยกล้อง (บนมือถือโหมดปกติ การลากขึ้นลงคือเลื่อนหน้าเว็บ จึงใช้ได้เฉพาะเมาส์หรือโหมดเต็มจอ)
             if (!top2d && (ev.pointerType === 'mouse' || full)) goal.el = cam.el = clamp(drag.el + dy * 0.005, 0.32, 1.5);
             if (preset) { preset = ''; syncUi(); }
@@ -1092,8 +1087,9 @@
       }
     }
     function onCancel(ev) { if (ev) delete ptrs[ev.pointerId]; drag.on = false; drag.pinch = 0; canvas.style.cursor = 'grab'; }
-    function onWheel(ev) {                           // โหมดปกติ: ล้อเมาส์ = เลื่อนหน้าเว็บ ต้องกด Ctrl/⌘ ค้างจึงซูม (ทัชแพดบีบนิ้วส่ง ctrlKey มาเอง)
-      if (!full && !ev.ctrlKey && !ev.metaKey) { if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) flashHint(); return; }
+    function onWheel(ev) {                           // ล้อเมาส์ = ซูมได้เลย · ซูมสุดแล้วยังเลื่อนต่อ = ปล่อยให้หน้าเว็บเลื่อน (ไม่ติดค้างบนแผนที่)
+      if (!ev.deltaY || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) return;
+      if ((ev.deltaY > 0 && goal.dist >= fitDist * 1.3 - 0.01) || (ev.deltaY < 0 && goal.dist <= MIN_DIST + 0.01)) return;
       ev.preventDefault();
       var f = Math.exp(clamp(ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY, -120, 120) * 0.0022);   // ล้อเมาส์ ≈ ทีละ 25% ทัชแพดค่อย ๆ ซูม
       zoomAt(f, ev.clientX, ev.clientY);
