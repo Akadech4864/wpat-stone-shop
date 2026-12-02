@@ -67,6 +67,13 @@
       '.q3-compact .q3-legend,.q3-compact .q3-scale{display:none}' +
       '.q3-compact .q3-tools{right:8px;top:8px}' +
       '.q3-compact:not(.q3-full) .q3-tools [data-t="in"],.q3-compact:not(.q3-full) .q3-tools [data-t="out"],.q3-compact:not(.q3-full) .q3-tools [data-t="north"]{display:none}' +
+      /* วิธีใช้เมาส์ + ข้อความเตือนเมื่อเลื่อนล้อโดยไม่กด Ctrl */
+      '.q3-help{position:absolute;right:10px;bottom:10px;background:rgba(11,35,74,.82);color:#E6EDF7;border-radius:8px;padding:3px 10px;font-size:11px;line-height:1.6;max-width:calc(100% - 200px);text-align:right}' +
+      '.q3-help b{color:#FFD66B;font-weight:600}' +
+      '.q3-hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(7,24,51,.45);color:#fff;font-size:15px;font-weight:600;text-align:center;padding:16px;opacity:0;transition:opacity .25s;z-index:3}' +
+      '.q3-hint.on{opacity:1}' +
+      '.q3-canvas:focus{outline:none}.q3-canvas:focus-visible{outline:3px solid rgba(234,179,56,.75);outline-offset:-3px}' +
+      '.q3-compact .q3-help{display:none}' +
       '@keyframes q3-blink{50%{opacity:.25}}' +
       '@media (prefers-reduced-motion:reduce){.q3-tag.s-route i{animation:none}}';
     document.head.appendChild(s);
@@ -95,9 +102,11 @@
     renderer.shadowMap.enabled = W >= 640;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
     var canvas = renderer.domElement;
-    canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:pan-y;cursor:grab;outline:none';
+    canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:pan-y;cursor:grab';
+    canvas.className = 'q3-canvas';
+    canvas.tabIndex = 0;
     canvas.setAttribute('role', 'img');
-    canvas.setAttribute('aria-label', 'ภาพจำลองโรงโม่ แสดงตำแหน่งรถบรรทุกแต่ละคัน');
+    canvas.setAttribute('aria-label', 'ภาพจำลองโรงโม่ แสดงตำแหน่งรถบรรทุกแต่ละคัน — ปุ่มลูกศรเพื่อเลื่อนภาพ ปุ่ม + และ − เพื่อซูม');
     container.appendChild(canvas);
     var overlay = document.createElement('div');
     overlay.className = 'q3-overlay';
@@ -759,11 +768,36 @@
       syncUi();
       dirty = true;
     }
+    var MIN_DIST = 14;
     function zoom(f) {
-      goal.dist = clamp(goal.dist * f, 18, fitDist * 1.3);
+      goal.dist = clamp(goal.dist * f, MIN_DIST, fitDist * 1.3);
       preset = '';
       syncUi();
       dirty = true;
+    }
+    /* เลื่อนภาพ (แพน): จุดศูนย์กลางไม่ออกนอกบริเวณโรงโม่ + บ่อเหมือง */
+    function setTarget(x, z, now) {
+      goal.tx = clamp(x, -50, 60); goal.tz = clamp(z, -35, 40);
+      if (now) { cam.tx = goal.tx; cam.tz = goal.tz; }
+      if (preset) { preset = ''; syncUi(); }
+      dirty = true;
+    }
+    /* จุดบนพื้นใต้ตัวชี้ (null = ชี้ฟ้า) — ใช้ตำแหน่งกล้องปัจจุบัน */
+    var groundPlane = new T.Plane(new T.Vector3(0, 1, 0), 0), groundHit = new T.Vector3();
+    function groundAt(clientX, clientY) {
+      placeCamera();
+      camera.updateMatrixWorld();
+      var r = canvas.getBoundingClientRect();
+      ndc.set((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      var p = ray.ray.intersectPlane(groundPlane, groundHit);
+      return p && Math.abs(p.x) < 400 && Math.abs(p.z) < 400 ? { x: p.x, z: p.z } : null;
+    }
+    /* ซูมเข้าหาจุดที่เมาส์ชี้ (จุดนั้นอยู่ที่เดิมบนจอ) */
+    function zoomAt(f, clientX, clientY) {
+      var p = groundAt(clientX, clientY), d0 = goal.dist;
+      zoom(f);
+      if (p) setTarget(p.x + (goal.tx - p.x) * goal.dist / d0, p.z + (goal.tz - p.z) * goal.dist / d0);
     }
     function fit() {
       W = container.clientWidth || W; H = container.clientHeight || H;
@@ -805,6 +839,7 @@
       full: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>'
     };
     function svg(name) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + SVG[name] + '</svg>'; }
+    var MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '') ? '⌘' : 'Ctrl';
     var ui = document.createElement('div');
     ui.className = 'q3-ui q3-overlay';
     ui.innerHTML =
@@ -820,8 +855,16 @@
       '<div class="q3-legend">' +
       '<div><i style="background:#E0A526"></i>รอรถเข้า</div><div><i style="background:#1D4F9E"></i>ในโรงโม่</div>' +
       '<div><i style="background:#2E9E5B"></i>รับแล้ว</div><div><i style="background:rgba(148,163,184,.55);border:1px dashed #E2E8F0"></i>ยังไม่ปล่อยคิว</div></div>' +
-      '<div class="q3-scale"><span></span><i></i></div>';
+      '<div class="q3-scale"><span></span><i></i></div>' +
+      '<div class="q3-help"><b>ลาก</b> เลื่อนภาพ · <b>คลิกขวาลาก</b> หมุน · <b>' + MOD + ' + ล้อเมาส์</b> ซูม · <b>ดับเบิลคลิก</b> ขยาย</div>' +
+      '<div class="q3-hint" aria-hidden="true">กด ' + MOD + ' ค้างไว้ แล้วเลื่อนล้อเมาส์เพื่อซูม</div>';
     container.appendChild(ui);
+    var hintEl = ui.querySelector('.q3-hint'), hintTimer = 0;
+    function flashHint() {
+      hintEl.classList.add('on');
+      clearTimeout(hintTimer);
+      hintTimer = setTimeout(function () { hintEl.classList.remove('on'); }, 1400);
+    }
     var scaleEl = ui.querySelector('.q3-scale'), scaleTxt = scaleEl.querySelector('span'), scaleBar = scaleEl.querySelector('i'), scaleKey = '';
     function syncUi() {
       Array.prototype.forEach.call(ui.querySelectorAll('[data-j]'), function (b) { b.classList.toggle('on', b.getAttribute('data-j') === preset); });
@@ -942,7 +985,7 @@
     }
 
     /* ---------- เมาส์ / นิ้ว: ลากหมุน แตะเลือกรถ ---------- */
-    var drag = { on: false, x: 0, y: 0, az: 0, el: 0, moved: 0, id: null, pinch: 0, dist0: 0 };
+    var drag = { on: false, x: 0, y: 0, az: 0, el: 0, moved: 0, id: null, pinch: 0, dist0: 0, mode: 'pan', button: 0, anchor: null, ang0: 0 };
     var ptrs = {};
     function ptrCount() { return Object.keys(ptrs).length; }
     function pinchDist() {
@@ -965,35 +1008,73 @@
       order.forEach(function (tr) { if (tr.obj === o) found = tr.key; });
       return found;
     }
+    /*
+     * เมาส์: ลากซ้าย (หรือกด Ctrl/⌘ ค้างแล้วลาก) = เลื่อนภาพ · ลากขวา หรือ Shift + ลาก = หมุน/ก้มเงย
+     *        Ctrl/⌘ + ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ (โหมดเต็มจอใช้ล้อได้เลย) · ดับเบิลคลิก = ขยายตรงนั้น
+     * นิ้ว:  โหมดปกติ ลากซ้ายขวา = หมุน (ลากขึ้นลง = เลื่อนหน้าเว็บ) · เต็มจอ ลากนิ้วเดียว = เลื่อนภาพ
+     *        สองนิ้ว = บีบซูม + บิดหมุน + เลื่อนภาพ
+     */
+    function midPt() {
+      var k = Object.keys(ptrs), a = ptrs[k[0]], b = ptrs[k[1]];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, ang: Math.atan2(b.y - a.y, b.x - a.x) };
+    }
     function onDown(ev) {
+      if (ev.pointerType === 'mouse' && ev.button !== 0 && ev.button !== 2) return;
       ptrs[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
-      if (ptrCount() === 2) {                       // สองนิ้ว = ซูม (ใช้ได้เต็มที่ในโหมดเต็มจอ)
+      if (ptrCount() === 2) {
+        var m = midPt();
+        drag.on = false;
         drag.pinch = pinchDist(); drag.dist0 = goal.dist; drag.moved = 99;
+        drag.ang0 = m.ang; drag.az = cam.az; drag.anchor = groundAt(m.x, m.y);
         return;
       }
+      if (ptrCount() > 2) return;
+      var mouse = ev.pointerType === 'mouse';
+      drag.mode = mouse ? (ev.button === 2 || ev.shiftKey ? 'rotate' : 'pan') : (full ? 'pan' : 'rotate');
       drag.on = true; drag.x = ev.clientX; drag.y = ev.clientY; drag.az = cam.az; drag.el = cam.el; drag.moved = 0; drag.id = ev.pointerId;
-      canvas.style.cursor = 'grabbing';
+      drag.button = mouse ? ev.button : 0;
+      drag.anchor = drag.mode === 'pan' ? groundAt(ev.clientX, ev.clientY) : null;
+      canvas.style.cursor = drag.mode === 'pan' ? 'grabbing' : 'ew-resize';
     }
     function onMove(ev) {
       if (ptrs[ev.pointerId]) { ptrs[ev.pointerId].x = ev.clientX; ptrs[ev.pointerId].y = ev.clientY; }
       if (ptrCount() >= 2 && drag.pinch) {
-        var pd = pinchDist();
-        if (pd > 0) { goal.dist = cam.dist = clamp(drag.dist0 * drag.pinch / pd, 18, fitDist * 1.3); preset = ''; syncUi(); dirty = true; }
+        var pd = pinchDist(), m = midPt();
+        if (pd > 0) goal.dist = cam.dist = clamp(drag.dist0 * drag.pinch / pd, MIN_DIST, fitDist * 1.3);
+        {
+          var da = m.ang - drag.ang0;
+          while (da > Math.PI) da -= Math.PI * 2;
+          while (da < -Math.PI) da += Math.PI * 2;
+          goal.az = cam.az = clamp(drag.az - da, -1.5, 1.5);
+        }
+        if (drag.anchor) {
+          var c = groundAt(m.x, m.y);
+          if (c) setTarget(cam.tx + drag.anchor.x - c.x, cam.tz + drag.anchor.z - c.z, true);
+        }
+        if (preset) { preset = ''; syncUi(); }
+        dirty = true;
         return;
       }
       if (drag.on && ev.pointerId === drag.id) {
         var d = ev.clientX - drag.x, dy = ev.clientY - drag.y;
         drag.moved = Math.max(drag.moved, Math.abs(d), Math.abs(dy));
-        if (drag.moved > 6) {
+        if (drag.moved > 5) {
           try { canvas.setPointerCapture(drag.id); } catch (e) { /* ignore */ }
-          goal.az = cam.az = clamp(drag.az - d * 0.006, -1.5, 1.5);
-          // ลากขึ้นลง = ก้ม/เงยกล้อง (บนมือถือโหมดปกติ การลากขึ้นลงคือเลื่อนหน้าเว็บ จึงใช้ได้เฉพาะเมาส์หรือโหมดเต็มจอ)
-          if (!top2d && (ev.pointerType === 'mouse' || full)) goal.el = cam.el = clamp(drag.el + dy * 0.005, 0.32, 1.5);
+          if (drag.mode === 'pan') {
+            // จุดบนพื้นที่กดไว้ ตามติดปลายเมาส์/นิ้วตลอดการลาก
+            var cur = drag.anchor && groundAt(ev.clientX, ev.clientY);
+            if (cur) setTarget(cam.tx + drag.anchor.x - cur.x, cam.tz + drag.anchor.z - cur.z, true);
+          } else {
+            goal.az = cam.az = clamp(drag.az - d * 0.006, -1.5, 1.5);
+            // ลากขึ้นลง = ก้ม/เงยกล้อง (บนมือถือโหมดปกติ การลากขึ้นลงคือเลื่อนหน้าเว็บ จึงใช้ได้เฉพาะเมาส์หรือโหมดเต็มจอ)
+            if (!top2d && (ev.pointerType === 'mouse' || full)) goal.el = cam.el = clamp(drag.el + dy * 0.005, 0.32, 1.5);
+            if (preset) { preset = ''; syncUi(); }
+          }
           dirty = true;
         }
         return;
       }
-      if (ev.pointerType === 'mouse') {
+      if (ev.pointerType === 'mouse' && !ptrCount()) {
         var k = pickAt(ev);
         if (k !== hoverKey) { hoverKey = k; canvas.style.cursor = k ? 'pointer' : 'grab'; dirty = true; }
       }
@@ -1004,23 +1085,37 @@
       if (!drag.on || ev.pointerId !== drag.id) return;
       drag.on = false;
       canvas.style.cursor = 'grab';
-      if (drag.moved <= 6) {
+      if (drag.moved <= 5 && drag.button === 0) {
         var k = pickAt(ev);
         select(k);
         if (opts.onPick) opts.onPick(k ? trucks[k].trip : null);
       }
     }
     function onCancel(ev) { if (ev) delete ptrs[ev.pointerId]; drag.on = false; drag.pinch = 0; canvas.style.cursor = 'grab'; }
-    function onWheel(ev) {                           // ล้อเมาส์ซูมเฉพาะโหมดเต็มจอ หรือกด Ctrl ค้าง (โหมดปกติล้อเมาส์ = เลื่อนหน้าเว็บ)
-      if (!full && !ev.ctrlKey) return;
+    function onWheel(ev) {                           // โหมดปกติ: ล้อเมาส์ = เลื่อนหน้าเว็บ ต้องกด Ctrl/⌘ ค้างจึงซูม (ทัชแพดบีบนิ้วส่ง ctrlKey มาเอง)
+      if (!full && !ev.ctrlKey && !ev.metaKey) { if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) flashHint(); return; }
       ev.preventDefault();
-      zoom(ev.deltaY > 0 ? 1.12 : 0.89);
+      var f = Math.exp(clamp(ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY, -120, 120) * 0.0022);   // ล้อเมาส์ ≈ ทีละ 25% ทัชแพดค่อย ๆ ซูม
+      zoomAt(f, ev.clientX, ev.clientY);
     }
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointercancel', onCancel);
+    canvas.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });   // คลิกขวาใช้หมุนภาพ
+    canvas.addEventListener('dblclick', function (ev) { ev.preventDefault(); zoomAt(ev.shiftKey ? 1.6 : 0.6, ev.clientX, ev.clientY); });
+    canvas.addEventListener('keydown', function (ev) {
+      var step = cam.dist * 0.08, sa = Math.sin(cam.az), ca = Math.cos(cam.az), mx = 0, mz = 0;
+      if (ev.key === 'ArrowLeft') mx = -1; else if (ev.key === 'ArrowRight') mx = 1;
+      else if (ev.key === 'ArrowUp') mz = -1; else if (ev.key === 'ArrowDown') mz = 1;
+      else if (ev.key === '+' || ev.key === '=') { ev.preventDefault(); return zoom(0.8); }
+      else if (ev.key === '-' || ev.key === '_') { ev.preventDefault(); return zoom(1.25); }
+      else return;
+      ev.preventDefault();
+      // ทิศทางตามมุมกล้อง: ขึ้น = เลื่อนไปทางที่กล้องมอง
+      setTarget(goal.tx + (mx * ca + mz * sa) * step, goal.tz + (-mx * sa + mz * ca) * step);
+    });
     canvas.addEventListener('pointerleave', function () { if (hoverKey) { hoverKey = ''; dirty = true; } });
 
     var ro = null;

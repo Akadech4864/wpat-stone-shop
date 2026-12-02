@@ -6551,10 +6551,21 @@ var Otp = {
 var Recovery = {
   _ownerHook: null,
 
-  /** อีเมลเจ้าของชีตฐานข้อมูล — ช่องทางสำรองของผู้บริหารที่ยังไม่ได้ตั้งอีเมล (แก้ในชีตไม่ได้) */
+  /**
+   * ช่องทางสำรองของผู้บริหารที่ยังไม่ได้ผูกอีเมล (แก้ในชีตไม่ได้ทั้งคู่)
+   * 1) Script Property ชื่อ ADMIN_EMAIL  2) อีเมลเจ้าของชีตฐานข้อมูล
+   */
   ownerEmail_: function () {
+    var set = normalizeEmail_(Secrets.get('ADMIN_EMAIL'));
+    if (set) {
+      if (isValidEmail_(set)) return set;
+      console.error('Script Property ADMIN_EMAIL ไม่ใช่อีเมลที่ถูกต้อง');
+    }
     if (this._ownerHook) return this._ownerHook();
-    try { return normalizeEmail_(DriveApp.getFileById(Db.ss().getId()).getOwner().getEmail()); } catch (e) { return ''; }
+    try {
+      var o = DriveApp.getFileById(Db.ss().getId()).getOwner();
+      return o ? normalizeEmail_(o.getEmail()) : '';
+    } catch (e) { console.error('หาอีเมลเจ้าของชีตไม่ได้: ' + e); return ''; }
   },
 
   /* ---------------- ลืมรหัสผ่าน ---------------- */
@@ -6577,6 +6588,8 @@ var Recovery = {
     if (staff) {
       var u = this.staffOf_(id);
       if (u) { to = VerifiedEmail.of(u) || (u.role === ROLE.SUPER_ADMIN ? this.ownerEmail_() : ''); data = { id: u.user_id }; }
+      // หน้าเว็บตอบเหมือนกันทุกกรณี เหตุผลจริงดูได้ในบันทึกการดำเนินการเท่านั้น
+      if (!to) console.warn('ลืมรหัสผ่านพนักงาน: ไม่ได้ส่งอีเมล — ' + (u ? 'บัญชียังไม่มีอีเมลที่ยืนยันแล้ว' : 'ไม่พบบัญชีนี้หรือถูกปิดใช้งาน'));
     } else {
       var m = this.memberOf_(id);
       if (m) { to = VerifiedEmail.of(m); data = { id: m.member_id }; }
@@ -7057,6 +7070,28 @@ function resetAdminPassword() {
   resetStaffPassword('admin', pw);
   Auth.clearFail('staff:admin');
   Logger.log('ชื่อผู้ใช้: admin   รหัสผ่านใหม่: ' + pw + '   (ล็อกอินแล้วเปลี่ยนเป็นรหัสของคุณเองทันที)');
+}
+
+/**
+ * อีเมลลืมรหัสผ่านไม่มา: เลือกฟังก์ชันนี้ในหน้า Editor แล้วกด Run
+ * บอกว่ารหัสของ admin จะส่งไปที่ไหน แล้วส่งอีเมลทดสอบไปที่นั่น 1 ฉบับ (ดูผลในบันทึกการดำเนินการ)
+ */
+function checkAdminEmail() {
+  var out = [], u = Db.findOne(SHEET.USERS, 'username', 'admin');
+  out.push(u ? '✅ พบบัญชี admin บทบาท ' + u.role + (isTrue_(u.is_active) ? '' : ' — ❌ ถูกปิดใช้งาน') : '❌ ไม่พบบัญชี admin ในชีต ' + SHEET.USERS);
+  var own = u ? VerifiedEmail.of(u) : '', to = own || (u && u.role === ROLE.SUPER_ADMIN ? Recovery.ownerEmail_() : '');
+  if (u && u.email && !own) out.push('⚠️ อีเมลในชีตยังไม่ผ่านการยืนยัน จึงไม่ถูกใช้ (ผูกที่หน้าแอดมิน > ตั้งค่า > บัญชีของฉัน)');
+  out.push(to ? '✅ รหัสจะส่งไปที่ ' + to + (own ? ' (ผูกไว้กับบัญชี)' : ' (ช่องทางสำรอง)') : '❌ ไม่มีอีเมลปลายทาง — ตั้ง Script Property ชื่อ ADMIN_EMAIL');
+  try {
+    var q = MailApp.getRemainingDailyQuota();
+    out.push((q > MAIL_RESERVE ? '✅' : '❌') + ' โควตาอีเมลวันนี้เหลือ ' + q + ' ฉบับ (ต้องเหลือเกิน ' + MAIL_RESERVE + ')');
+    if (to && q > MAIL_RESERVE) {
+      MailApp.sendEmail({ to: to, name: 'W PAT', subject: 'ทดสอบอีเมล W PAT', body: 'ถ้าเห็นข้อความนี้ ระบบส่งรหัสลืมรหัสผ่านมาที่อีเมลนี้ได้' });
+      out.push('✅ ส่งอีเมลทดสอบแล้ว (ถ้าไม่เห็น ดูในอีเมลขยะ)');
+    }
+  } catch (e) { out.push('❌ ส่งอีเมลไม่ได้: ' + e); }
+  Logger.log(out.join('\n'));
+  return out.join('\n');
 }
 
 /** ตรวจสุขภาพระบบ: ชีต, ค่าตั้งต้นสำคัญ, ค่าลับ, Triggers */
